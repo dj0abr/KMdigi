@@ -263,6 +263,18 @@
             <translation>&amp;Text overlay …</translation>
         </message>
         <message>
+            <source>&amp;Empfangsordner öffnen</source>
+            <translation>Open &amp;received images folder</translation>
+        </message>
+        <message>
+            <source>Empfangsordner konnte nicht geöffnet werden.</source>
+            <translation>Could not open the received images folder.</translation>
+        </message>
+        <message>
+            <source>Empfangsbild konnte nicht gespeichert werden.</source>
+            <translation>Could not save the received image.</translation>
+        </message>
+        <message>
             <source>&amp;Setup</source>
             <translation>&amp;Setup</translation>
         </message>
@@ -647,14 +659,6 @@ Tune the beacon center to the 1500 Hz marker.</translation>
         <message>
             <source> · Vollständig</source>
             <translation> · Complete</translation>
-        </message>
-        <message>
-            <source> · Unvollständig</source>
-            <translation> · Incomplete</translation>
-        </message>
-        <message>
-            <source> · Teilempfang</source>
-            <translation> · Partial reception</translation>
         </message>
     </context>
     <context>

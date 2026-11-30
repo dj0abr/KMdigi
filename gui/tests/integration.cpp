@@ -21,8 +21,10 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileInfo>
@@ -47,6 +49,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTranslator>
@@ -111,12 +114,17 @@ private slots:
     void waterfallRanges();
     void playbackLevelLimits();
     void sstvPreviewAndReceiveEnd();
+    void receivedImages();
     void textOverlay();
     void overlayPresets();
     void savedHsmodemAudioStartup();
     void liveAudio();
     void liveWaterfallId();
     void liveRxGain();
+    void recordOpenedFolder(const QUrl& url) { openedFolder_ = url; }
+
+private:
+    QUrl openedFolder_;
 };
 
 void Integration::audioUdpControl()
@@ -615,6 +623,7 @@ void Integration::hsmodemRestartPreview()
     auto* display = page->findChild<QWidget*>(QStringLiteral("kgstvPicture"));
     auto* status = page->findChild<QLabel*>(QStringLiteral("kgstvStatus"));
     QVERIFY(rx && display && status);
+    QSignalSpy received(page.get(), &ModePage::imageReceived);
     for (const auto mode : {kmhsmodem::Mode::apsk8, kmhsmodem::Mode::qpsk4410}) {
         rx->setCurrentIndex(rx->findData(int(mode)));
         const auto send = [&](ImageMessageType type, int offset, const QByteArray& payload) {
@@ -651,9 +660,12 @@ void Integration::hsmodemRestartPreview()
         QVERIFY(pixel(243).blue() > 180);
         send(ImageMessageType::end, jpeg.size(), {});
         QVERIFY(status->text().contains(QStringLiteral("Unvollständig")));
+        QVERIFY(received.isEmpty());
         const auto offset = int(hsWire::imageBlockOffset(missingBlock));
         send(ImageMessageType::block, offset, jpeg.mid(offset, int(hsWire::imageBlockCapacity(missingBlock))));
         QVERIFY(status->text().contains(QStringLiteral("Vollständig")));
+        QCOMPARE(received.size(), 1);
+        QCOMPARE(received.takeFirst().first().value<QImage>().size(), dimensions);
         const auto complete = display->grab().toImage();
         QVERIFY(complete.pixelColor(imageRect.center()).green() > 170);
     }
@@ -1446,14 +1458,100 @@ void Integration::sstvPreviewAndReceiveEnd()
     message[4] = 1;
     message[5] = static_cast<char>(kmsstv::ImageMessageType::begin);
     message[6] = static_cast<char>(kmsstv::Mode::martin2);
+    message[7] = char(kmsstv::image_wire::partialFlag);
     message[8] = 1;
     page->receive(message);
-    QVERIFY(rxInfo->text().contains(QStringLiteral("Martin 2")));
-    QTest::qWait(2800);
-    QVERIFY(!rxInfo->text().contains(QStringLiteral("Unvollständig")));
+    QCOMPARE(rxInfo->text(), QStringLiteral("Martin 2 · Sync 0 / 0"));
     message[5] = static_cast<char>(kmsstv::ImageMessageType::end);
     page->receive(message);
-    QVERIFY(rxInfo->text().contains(QStringLiteral("Unvollständig")));
+    QCOMPARE(rxInfo->text(), QStringLiteral("Martin 2 · Sync 0 / 0"));
+}
+
+void Integration::receivedImages()
+{
+    QTemporaryDir uniqueName;
+    QVERIFY(uniqueName.isValid());
+    const auto applicationName = QCoreApplication::applicationName();
+    const QLocale locale;
+    QCoreApplication::setApplicationName(QFileInfo(uniqueName.path()).fileName());
+    const auto restore = qScopeGuard([&] {
+        QCoreApplication::setApplicationName(applicationName);
+        QLocale::setDefault(locale);
+    });
+    const auto dataPath = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    QVERIFY(!dataPath.isEmpty() && !QFileInfo::exists(dataPath));
+    const auto cleanup = qScopeGuard([&] { QDir(dataPath).removeRecursively(); });
+    disableAudioForLayoutTest();
+    MainWindow window;
+    auto* action = window.findChild<QAction*>(QStringLiteral("openReceivedImages"));
+    auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
+    auto* pages = window.findChild<QStackedWidget*>();
+    QVERIFY(action && selector && pages);
+    const QDir directory(QDir(dataPath).filePath(QStringLiteral("Empfangsbilder")));
+    QDesktopServices::setUrlHandler(QStringLiteral("file"), this, "recordOpenedFolder");
+    const auto unsetHandler = qScopeGuard([] { QDesktopServices::unsetUrlHandler(QStringLiteral("file")); });
+    action->trigger();
+    QCOMPARE(openedFolder_.toLocalFile(), directory.path());
+    QVERIFY(directory.exists());
+
+    auto* sstv = static_cast<ModePage*>(pages->widget(selector->findData(QStringLiteral("sstv"))));
+    auto* kgstv = static_cast<ModePage*>(pages->widget(selector->findData(QStringLiteral("kgstv"))));
+    QVERIFY(sstv && kgstv);
+    const auto pictures = [&directory](const QString& pattern = QStringLiteral("*.png")) {
+        return directory.entryList({pattern}, QDir::Files);
+    };
+
+    QByteArray line(kmsstv::maxImageDatagramBytes, '\0');
+    std::memcpy(line.data(), "KSST\1", 5);
+    line[5] = char(kmsstv::ImageMessageType::line);
+    line[6] = char(kmsstv::Mode::scottie1);
+    line[8] = 1;
+    std::fill(line.begin() + kmsstv::imageHeaderBytes, line.end(), char(90));
+    auto sstvEnd = line.left(kmsstv::imageHeaderBytes);
+    sstvEnd[5] = char(kmsstv::ImageMessageType::end);
+    sstv->receive(line);
+    sstv->receive(sstvEnd);
+    QVERIFY(pictures().isEmpty());
+    line[8] = sstvEnd[8] = 2;
+    for (int row = 0; row < kmsstv::imageHeight; ++row) {
+        line[7] = row < 3 ? '\0' : char(kmsstv::image_wire::synchronizedFlag);
+        qToLittleEndian<quint16>(row, line.data() + 16);
+        sstv->receive(line);
+    }
+    QVERIFY(pictures().isEmpty());
+    sstv->receive(sstvEnd);
+    sstv->receive(sstvEnd);
+    const auto sstvFiles = pictures(QStringLiteral("SSTV_*.png"));
+    QCOMPARE(sstvFiles.size(), 1);
+    const QImage sstvImage(directory.filePath(sstvFiles.first()));
+    QCOMPARE(sstvImage.size(), QSize(kmsstv::imageWidth, kmsstv::imageHeight));
+    QCOMPARE(sstvImage.pixelColor(0, sstvImage.height() - 1), QColor(90, 90, 90));
+
+    QByteArray tile(kmkgstv::maxImageDatagramBytes, '\0');
+    std::memcpy(tile.data(), "KGST\1", 5);
+    tile[5] = char(kmkgstv::ImageMessageType::tile);
+    tile[6] = char(kmkgstv::Mode::msk);
+    tile[11] = 1;
+    std::fill(tile.begin() + kmkgstv::imageHeaderBytes, tile.end(), char(180));
+    auto kgstvEnd = tile.left(kmkgstv::imageHeaderBytes);
+    kgstvEnd[5] = char(kmkgstv::ImageMessageType::end);
+    qToBigEndian<quint16>(kmkgstv::tileCount, kgstvEnd.data() + 14);
+    for (int index = 0; index < kmkgstv::tileCount; ++index) {
+        tile[12] = char(index % kmkgstv::tileColumns);
+        tile[13] = char(index / kmkgstv::tileColumns);
+        qToBigEndian<quint16>(index + 1, tile.data() + 14);
+        if (index == kmkgstv::tileCount - 1) {
+            kgstv->receive(kgstvEnd);
+            QCOMPARE(pictures().size(), 1);
+        }
+        kgstv->receive(tile);
+    }
+    kgstv->receive(kgstvEnd);
+    const auto kgstvFiles = pictures(QStringLiteral("KG-STV_*.png"));
+    QCOMPARE(kgstvFiles.size(), 1);
+    const QImage kgstvImage(directory.filePath(kgstvFiles.first()));
+    QCOMPARE(kgstvImage.size(), QSize(kmkgstv::imageWidth, kmkgstv::imageHeight));
+    QCOMPARE(kgstvImage.pixelColor(kgstvImage.width() - 1, kgstvImage.height() - 1), QColor(180, 180, 180));
 }
 
 void Integration::textOverlay()

@@ -169,8 +169,7 @@ public:
             image_.fill(Qt::black);
             rows_.fill(false);
             sync_.fill(false);
-            ended_ = complete_ = false;
-            partial_ = message.partial;
+            ended_ = complete_ = imageEmitted_ = false;
             rxMode_ = message.mode;
             rxImage_->setImage(image_);
         }
@@ -184,6 +183,11 @@ public:
             complete_ = message.complete;
         }
         updateReceiveStatus();
+        // The modem can report a gap even when it delivered every image row.
+        if (ended_ && !imageEmitted_ && rows_.count(true) == kmsstv::imageHeight) {
+            imageEmitted_ = true;
+            emit imageReceived(image_);
+        }
     }
 
 private:
@@ -198,11 +202,8 @@ private:
         const auto count = rows_.count(true);
         auto status = tr("%1 · Sync %2 / %3")
                           .arg(modeName(rxMode_)).arg(sync_.count(true)).arg(count);
-        if (ended_) {
-            status += complete_ && count == kmsstv::imageHeight
-                ? tr(" · Vollständig") : tr(" · Unvollständig");
-        } else if (partial_) {
-            status += tr(" · Teilempfang");
+        if (ended_ && complete_ && count == kmsstv::imageHeight) {
+            status += tr(" · Vollständig");
         }
         rxInfo_->setText(status);
         rxProgress_->setValue(count);
@@ -223,7 +224,7 @@ private:
     Mode rxMode_ = Mode::martin1;
     bool ended_ = false;
     bool complete_ = false;
-    bool partial_ = false;
+    bool imageEmitted_ = false;
     bool ready_ = false;
     bool transmitting_ = false;
 };

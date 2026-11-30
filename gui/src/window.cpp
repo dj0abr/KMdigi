@@ -8,8 +8,11 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -18,15 +21,37 @@
 #include <QMenuBar>
 #include <QPalette>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyleFactory>
+#include <QUrl>
+#include <QUuid>
 #include <QVBoxLayout>
 
 namespace kmdigi {
 namespace {
+
+QString receivedImageDirectory()
+{
+    const auto base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    return base.isEmpty() ? QString{} : QDir(base).filePath(QStringLiteral("Empfangsbilder"));
+}
+
+bool saveReceivedImage(const QString& directory, const QString& mode, const QImage& image)
+{
+    if (directory.isEmpty() || !QDir().mkpath(directory)) {
+        return false;
+    }
+    const auto timestamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss-zzz"));
+    const auto filename = QStringLiteral("%1_%2_%3.png")
+        .arg(mode, timestamp, QUuid::createUuid().toString(QUuid::Id128));
+    QSaveFile file(QDir(directory).filePath(filename));
+    return file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit();
+}
 
 void populateDevices(QComboBox& box, const QStringList& devices, const QString& selection)
 {
@@ -150,6 +175,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         auto* page = static_cast<ModePage*>(workspace_->currentWidget());
         if (auto* image = page->transmitImage(); image && !transmitting_) {
             image->editOverlay(this);
+        }
+    });
+    auto* receivedImagesAction = imageMenu->addAction(QString{});
+    receivedImagesAction->setObjectName(QStringLiteral("openReceivedImages"));
+    connect(receivedImagesAction, &QAction::triggered, this, [this] {
+        const auto directory = receivedImageDirectory();
+        if (directory.isEmpty() || !QDir().mkpath(directory) ||
+            !QDesktopServices::openUrl(QUrl::fromLocalFile(directory))) {
+            statusBar()->showMessage(tr("Empfangsordner konnte nicht geöffnet werden."), 10000);
         }
     });
 
@@ -283,6 +317,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         connect(page, &ModePage::receiveModeRequested, radio_, [radio = radio_, id = mode.id](int value) {
             radio->setReceiveMode(id, value);
         }, Qt::QueuedConnection);
+        connect(page, &ModePage::imageReceived, this,
+                [this, name = QString::fromLatin1(mode.name)](const QImage& image) {
+            const auto directory = receivedImageDirectory();
+            if (!saveReceivedImage(directory, name, image)) {
+                statusBar()->showMessage(tr("Empfangsbild konnte nicht gespeichert werden."), 10000);
+            }
+        });
         if (mode.id == QStringLiteral("kgstv")) {
             connect(page, &ModePage::receiveModeRequested, this, [this, page](int value) {
                 const bool updateProfile = isHsmodemMode(value) || isHsmodemMode(kgstvReceiveMode_);
@@ -413,11 +454,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         emit levelRequested(percent);
     });
 
-    retranslateOnLanguageChange(this, [this, imageMenu, setupMenu, languageMenu, moduleLabel,
+    retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, setupMenu, languageMenu, moduleLabel,
                                        level, levelLabel, levelValue, rxLevel, rxLabel] {
         setLocale(QLocale());
         imageMenu->setTitle(tr("&Bild"));
         overlayAction_->setText(tr("&Textoverlay …"));
+        receivedImagesAction->setText(tr("&Empfangsordner öffnen"));
         setupMenu->setTitle(tr("&Setup"));
         setupAction_->setText(tr("Audio-Einstellungen …"));
         averagingAction_->setText(tr("FFT-Mittelung"));

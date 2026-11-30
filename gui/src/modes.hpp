@@ -3,6 +3,7 @@
 #include <KMaudio/AudioProtocol.hpp>
 
 #include <QByteArray>
+#include <QImage>
 #include <QObject>
 #include <QString>
 #include <QWidget>
@@ -77,6 +78,7 @@ signals:
     void stopRequested();
     void textEntered(const QByteArray& text);
     void receiveModeRequested(int mode);
+    void imageReceived(const QImage& image);
 };
 
 struct ModeSpec {

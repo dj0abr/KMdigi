@@ -60,6 +60,8 @@ public:
         update();
     }
 
+    const QImage& image() const { return image_; }
+
     void showTile(const ImageMessage& tile)
     {
         constexpr int rowBytes = tileSize * 3;
@@ -293,16 +295,23 @@ public:
             }
             imageId_ = message.imageId;
             seen_.reset();
+            completeEnd_ = imageEmitted_ = false;
             picture_->reset();
         }
+        const bool ended = message.type == ImageMessageType::end;
         if (message.type == ImageMessageType::tile) {
             picture_->showTile(message);
             seen_.set(message.y * tileColumns + message.x);
+        } else if (ended) {
+            completeEnd_ = message.complete() && !message.aborted && !message.interrupted;
+        }
+        if (completeEnd_ && !imageEmitted_ && seen_.all()) {
+            imageEmitted_ = true;
+            emit imageReceived(picture_->image());
         }
 
         setReceiveStatus([messageMode = int(message.mode), count = int(seen_.count()),
-                          ended = message.type == ImageMessageType::end,
-                          aborted = message.aborted, interrupted = message.interrupted] {
+                          ended, aborted = message.aborted, interrupted = message.interrupted] {
             auto status = tr("%1 · %2 / %3 Kacheln").arg(modulationName(messageMode)).arg(count).arg(tileCount);
             if (ended) {
                 status += QStringLiteral(" · ");
@@ -535,6 +544,9 @@ private:
         if (hsChunks_.count(true) == hsChunks_.size()) {
             imageTimeout_.stop();
             const auto valid = showJpeg(hsJpeg_.size(), true);
+            if (valid) {
+                emit imageReceived(picture_->image());
+            }
             showJpegProgress([valid] { return valid ? tr("Vollständig") : tr("Ungültiges JPEG"); });
             clearJpegReception();
             return;
@@ -583,6 +595,8 @@ private:
     UiText receiveStatus_ = [] { return tr("Warte auf KG-STV"); };
     std::uint32_t imageId_ = 0;
     std::bitset<tileCount> seen_;
+    bool completeEnd_ = false;
+    bool imageEmitted_ = false;
     int receiveMode_ = int(Mode::automatic);
     int legacyRx_ = int(Mode::automatic);
     int legacyTx_ = int(Mode::msk);
