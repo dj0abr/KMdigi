@@ -1,117 +1,121 @@
-# KMdigi für Windows und Linux
+# KMdigi for Windows and Linux
 
-**Bildübertragung, digitale Betriebsarten und Bakenmonitor für den geostationären Satelliten QO-100**
+[🇩🇪 Deutsch](README_de.md)
 
-## Überblick
+**Image transmission, digital modes and beacon monitoring for the geostationary QO-100 satellite**
 
-Auf QO-100 können aus ein paar Tönen ganze Bilder werden. Bei **SSTV** siehst du das Bild Zeile für Zeile entstehen, bei **KG-STV** setzt es sich aus digitalen Kacheln zusammen. Mit **RTTY** schreibst du Text über Funk, mit **Wasserfalltext** erscheint dein Gruß direkt im Spektrumverlauf.
+## Overview
 
-Zum Einstieg reicht Empfangsaudio. Die **PSK-Bake** liefert Bakentext, die **Multimedia-Bake** bringt CW-Skimmer-Meldungen, DX-Spots und Bulletins auf den Bildschirm. Die Frequenzmarken im Wasserfall helfen dir beim Abstimmen.
+On QO-100, a few tones can turn into a whole picture. With **SSTV**, you watch an image appear line by line. With **KG-STV**, it comes together in digital tiles. Use **RTTY** to type over the air, or **Waterfall Text** to make your greeting appear right in the waterfall.
 
-![KMdigi im Modus KG-STV mit Sendebild, empfangenem Testbild und Wasserfall](docs/screenshots/kg-stv.png)
+All you need to get started is receiver audio. The **PSK beacon** sends text, while the **multimedia beacon** brings CW skimmer reports, DX spots and bulletins to your screen. The frequency markers in the waterfall help you tune in.
 
-## Betriebsarten
+![KMdigi in KG-STV mode with a transmit image, a received test image and the waterfall](docs/screenshots/kg-stv.png)
 
-| Betriebsart | Modus | Funktion |
+## Operating modes at a glance
+
+| Operating mode | Variant | Purpose |
 | --- | --- | --- |
-| RTTY | 45,45 Bd | standard Amateurfunk RTTY  |
-| SSTV | | Bilder analog übertragen |
-|      | Martin-1 | |
-|      | Martin-2 | |
-|      | Scottie-1 | |
-|      | Scottie-2 | |
-| KG-STV | | Bilder digital übertragen |
-|      | MSK | |
-|      | 4L-FSK | |
-|      | 8APSK 6000 bps | neue sehr schnelle Betriebsart |
-|      | QPSK  4410 bps | neue schnelle Betriebsart|
-| Wasserfalltext |  | im Wasserfall schreiben |
-| QO100-PSK-Bake | Decoder | Dekodiert Text der AO-40 Bake |
-| QO100-MM-Bake  | Decoder | Decodiert Infos der QO100 MM Bake |
+| RTTY | 45.45 baud | Standard amateur radio RTTY |
+| SSTV | | Analogue image transmission |
+| | Martin-1 | |
+| | Martin-2 | |
+| | Scottie-1 | |
+| | Scottie-2 | |
+| KG-STV | | Digital image transmission |
+| | MSK | |
+| | 4L-FSK | |
+| | 8APSK 6000 bps | New high-speed mode |
+| | QPSK 4410 bps | New high-speed mode |
+| Waterfall Text | | Write messages in the waterfall |
+| QO100 PSK Beacon | Decoder | Decodes beacon text using AO-40 FEC |
+| QO100 MM Beacon | Decoder | Decodes information from the QO-100 multimedia beacon |
 
 ## Installation
 
-Lade die passende Datei von den [GitHub-Releases](https://github.com/dj0abr/KMdigi/releases) herunter.
+Download the appropriate file from [GitHub Releases](https://github.com/dj0abr/KMdigi/releases).
 
-- **Windows (64 Bit)** – `setup.exe` ausführen und dem Installer folgen.
-- **Linux (x86_64, glibc ab 2.35)** – `KMdigi-x86_64.AppImage` speichern und einmal ausführbar machen.
+- **Windows (64-bit)** – Run `setup.exe` and follow the installer.
+- **Linux (x86_64, glibc 2.35 or later)** – Save `KMdigi-x86_64.AppImage` and make it executable.
 
   ```bash
   chmod +x KMdigi-x86_64.AppImage
   ```
 
-## Start der Software
+## Starting KMdigi
 
-**Windows:** Öffne **KMdigi** mit Doppelkick.
+**Windows** – Double-click **KMdigi**.
 
-**Linux:** Starte unter Linux das AppImage per Doppelklick.
+**Linux** – Double-click the AppImage.
 
-Falls KMdigi beim Doppelklick nicht startet, öffne ein Terminal im Ordner der AppImage-Datei und versuche diesen Befehl.
+If KMdigi does not start, open a terminal in the same folder as the AppImage and try this command.
 
 ```bash
 ./KMdigi-x86_64.AppImage --appimage-extract-and-run
 ```
 
-**minimal erforderliche Grundeinstellung:**
+**Basic setup**
 
-Wähle unter **Setup → Audio-Einstellungen** die Audio-Geräte (meist werden das USB Geräte sein) und oben unter **Modul** die Betriebsart. KMdigi speichert die Auswahl.
+To switch the interface to English, choose **Setup → Sprache → English**. Under **Setup → Audio Settings**, select your audio devices, usually USB audio devices. Then select an operating mode under **Module**. KMdigi remembers your choices.
 
-## Hardware und Audioanschluss
+## Hardware and audio connections
 
-### Funkgerät am Beispiel des IC-9700
+### Radio with USB audio (IC-9700 example)
 
-Verbinde den IC-9700 per USB mit dem Rechner. Wähle sein USB-Audiogerät für **Aufnahme** und **Wiedergabe**. Am Funkgerät die USB-Audioausgabe auf **AF** stellen, für Sendebetrieb in **USB-D** den Eingang **DATA MOD** auf **USB**. Die Sendetaste (PTT) bedienst du am Funkgerät oder extern. Für QO-100 brauchst du passende Frequenzumsetzer. [Icom-Handbuch](https://icomuk.co.uk/files/icom/PDF/productManual/IC-9700_ENG_Basic_6.pdf)
+Connect the IC-9700 to your computer via USB. Select its USB audio device for both **Capture** and **Playback**. On the radio, set the USB audio output to **AF**. To transmit in **USB-D**, set **DATA MOD** to **USB**. Use the radio's push-to-talk (PTT) control or an external PTT control. For QO-100, you also need suitable frequency converters. [Icom manual](https://icomuk.co.uk/files/icom/PDF/productManual/IC-9700_ENG_Basic_6.pdf)
 
-### SDR über eine virtuelle Soundkarte
+### SDR via a virtual sound card
 
-Leite das USB-Audio aus dem SDR über ein virtuelles Audiogerät an KMdigi. Unter Windows etwa **CABLE Input** im SDR und **CABLE Output** als Aufnahme in KMdigi wählen. Unter Linux den **Monitor** eines virtuellen PipeWire- oder PulseAudio-Ausgangs aufnehmen. Für reinen Empfang die Wiedergabe auf **Deaktiviert** stellen. [VB-CABLE](https://vb-audio.com/Cable/)
+Route the SDR's upper-sideband (USB) audio to KMdigi through a virtual audio device. On Windows, for example, select **CABLE Input** in the SDR and **CABLE Output** as the capture device in KMdigi. On Linux, capture the **monitor** of a virtual PipeWire or PulseAudio output. For receive-only operation, set **Playback** to **Disabled**. [VB-CABLE](https://vb-audio.com/Cable/)
 
-![Audio-Einstellungen in KMdigi mit Aufnahme und Wiedergabe](docs/screenshots/audio-einstellungen.png)
+![KMdigi audio settings with capture and playback devices](docs/screenshots/audio-einstellungen.png)
 
-## Betriebsarten
+## Operating modes
 
-Für die Frequenz gilt der [Schmalband-Bandplan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/).
+Use the [narrowband band plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/) to choose your operating frequency.
 
 ### RTTY
 
-Text senden und empfangen. Die beiden Töne auf **2125 Hz (Mark)** und **2295 Hz (Space)** legen. Zum Senden **Senden beginnen** wählen und Text eingeben.
+Send and receive text. Tune the two tones to **2125 Hz (mark)** and **2295 Hz (space)**. To send, select **Start transmitting** and type your text.
 
-Das RTTY Modem ist bidirektional: die vom Satelliten zurückgesandten Töne werden sofort wieder dekodiert. Man sieht also das Echo der eigenen Eingaben.
+The modem also decodes the tones relayed back by the satellite while you transmit, so you can see your own text echoed back.
 
 ### SSTV
 
-Ein Bild öffnen, das Sendeformat (Martin-1 usw.) wählen und **Senden** drücken. Beim Empfang den **Synchronton auf 1200 Hz** abstimmen und den Audiobereich bis **2300 Hz** durchlassen.
+Open an image, choose the transmission format (such as Martin-1) and click **Transmit**. When receiving, tune the **sync tone to 1200 Hz** and let audio frequencies up to **2300 Hz** pass through.
 
-Vor dem Senden kann man Text dem Bild überlagern. Außer den Rufzeichen auch noch bis zu 5 freie Texte. Damit kann man ein ganzes QSO zusammenstellen. Siehe Menü: Bild, Textoverlay
+Before transmitting, use **Image → Text overlay** to add callsigns and up to five custom text fields. That gives you enough room to put together a complete QSO.
 
 ### KG-STV
 
-Zum Senden Bild öffnen, Rufzeichen eintragen und die herkömmlichen Betriebsarten **MSK**, **4L-FSK** wählen, oder die neuen High-Speed Betriebsarten 8APSK oder QPSK wählen. Diese neuen Betriebsarten haben eine robuste Modulation und FEC und sind für zuverlässige Bildübertragung besonders geeignet.
-Beim Empfang von MSK oder 4L-FSK kann KMdigi die Modulation automatisch erkennen. Die Signalmitte auf **1500 Hz** legen, die äußeren Sollmarken liegen bei **1200 und 1800 Hz**.
-Bei 8APSK oder QPSK ist knapp links vom Signal ein Hilfsträger, den man in den Bereich 100 bis 500 Hz abstimmen sollte. Ein stehendes Konstellationsdiagramm zeigt wenn der Empfänger eingerastet ist.
+To send, open an image, enter your callsign and choose **MSK**, **4L-FSK**, or one of the new high-speed modes, **8APSK** or **QPSK**. The high-speed modes use robust modulation and forward error correction (FEC) for reliable image transmission.
 
-### Wasserfalltext
+KMdigi can automatically detect MSK and 4L-FSK on receive. Tune the signal centre to **1500 Hz**, with the outer markers at **1200 and 1800 Hz**.
 
-Kurze Grüße werden direkt im Wasserfall lesbar. Gib bis zu **24 Zeichen** ein und wähle **Senden**. Beim Empfang das Signal im markierten Bereich von etwa **525 bis 2475 Hz** halten.
+With 8APSK or QPSK, tune the pilot tone just to the left of the signal into the **100 to 500 Hz** range. A steady constellation plot indicates that the receiver has locked onto the signal.
 
-### QO-100-PSK-Bake
+### Waterfall Text
 
-Die PSK-Bake bei **10489,750 MHz** suchen und ihre Mitte im USB-Audio auf **1500 Hz** legen. Nach etwa **20 Sekunden** wertet KMdigi das erste Audiofenster aus.
+Short greetings appear directly in the waterfall. Enter up to **24 characters** and select **Transmit**. When receiving, keep the signal within the marked range of about **525 to 2475 Hz**.
 
-### QO-100-MM-Bake
+### QO-100 PSK Beacon
 
-Suche die Multimedia-Bake bei **10489,9935 MHz**. Stimme so ab, dass im USB-Audio der **Hilfsträger bei 100 Hz** und die **8APSK-Datenmitte bei 1500 Hz** liegen. Das Audiofilter sollte etwa **60 bis 2940 Hz** durchlassen, damit der Hilfsträger erhalten bleibt.
+Find the PSK beacon at **10489.750 MHz** and tune its centre to **1500 Hz** in the USB audio. KMdigi processes the first window of audio after roughly **20 seconds**.
 
-![MM-Bakenmonitor mit 100-Hz-Hilfsträger und 1500-Hz-Datenmarke bei einem lokalen Testsignal](docs/screenshots/mm-bake.png)
+### QO-100 Multimedia Beacon
 
-*Abstimmbeispiel mit lokalem Testsignal.*
+Find the multimedia beacon at **10489.9935 MHz**. Tune it so the **pilot tone is at 100 Hz** and the **8APSK data is centred at 1500 Hz** in the USB audio. Set the audio filter to pass roughly **60 to 2940 Hz** so the pilot tone comes through.
 
-## Lizenzen
+![Multimedia beacon monitor showing the 100 Hz pilot tone and the 1500 Hz data marker with a local test signal](docs/screenshots/mm-bake.png)
 
-Die Module führen ihre Lizenztexte im Quellbaum.
+*Tuning example with a local test signal.*
+
+## Licences
+
+The source tree contains the licence texts for each module.
 
 - **MIT** – [KG-STV](kgstv/LICENSE)
-- **GPL-3.0-or-later** – [SSTV](sstv/LICENSE), [Wasserfalltext](wftext/LICENSE), [HS-Modem](hsmodem/LICENSE), [MM-Bake](mmbake/LICENSE)
-- **GPL-3.0-only** – [PSK-Bake](pskbake/third_party/qo100-psk/COPYING)
+- **GPL-3.0-or-later** – [SSTV](sstv/LICENSE), [Waterfall Text](wftext/LICENSE), [HS modem](hsmodem/LICENSE), [multimedia beacon](mmbake/LICENSE)
+- **GPL-3.0-only** – [PSK beacon](pskbake/third_party/qo100-psk/COPYING)
 
-[Technische Dokumentation und Build-Anleitung](gui/README.md)
+[Technical documentation and build instructions (German)](gui/README.md)

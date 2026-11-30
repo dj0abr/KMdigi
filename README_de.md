@@ -1,0 +1,119 @@
+# KMdigi für Windows und Linux
+
+[🇬🇧 English](README.md)
+
+**Bildübertragung, digitale Betriebsarten und Bakenmonitor für den geostationären Satelliten QO-100**
+
+## Überblick
+
+Auf QO-100 können aus ein paar Tönen ganze Bilder werden. Bei **SSTV** siehst du das Bild Zeile für Zeile entstehen, bei **KG-STV** setzt es sich aus digitalen Kacheln zusammen. Mit **RTTY** schreibst du Text über Funk, mit **Wasserfalltext** erscheint dein Gruß direkt im Spektrumverlauf.
+
+Zum Einstieg reicht Empfangsaudio. Die **PSK-Bake** liefert Bakentext, die **Multimedia-Bake** bringt CW-Skimmer-Meldungen, DX-Spots und Bulletins auf den Bildschirm. Die Frequenzmarken im Wasserfall helfen dir beim Abstimmen.
+
+![KMdigi im Modus KG-STV mit Sendebild, empfangenem Testbild und Wasserfall](docs/screenshots/kg-stv.png)
+
+## Betriebsarten
+
+| Betriebsart | Modus | Funktion |
+| --- | --- | --- |
+| RTTY | 45,45 Bd | standard Amateurfunk RTTY  |
+| SSTV | | Bilder analog übertragen |
+|      | Martin-1 | |
+|      | Martin-2 | |
+|      | Scottie-1 | |
+|      | Scottie-2 | |
+| KG-STV | | Bilder digital übertragen |
+|      | MSK | |
+|      | 4L-FSK | |
+|      | 8APSK 6000 bps | neue sehr schnelle Betriebsart |
+|      | QPSK  4410 bps | neue schnelle Betriebsart|
+| Wasserfalltext |  | im Wasserfall schreiben |
+| QO100-PSK-Bake | Decoder | Dekodiert Text der AO-40 Bake |
+| QO100-MM-Bake  | Decoder | Decodiert Infos der QO100 MM Bake |
+
+## Installation
+
+Lade die passende Datei von den [GitHub-Releases](https://github.com/dj0abr/KMdigi/releases) herunter.
+
+- **Windows (64 Bit)** – `setup.exe` ausführen und dem Installer folgen.
+- **Linux (x86_64, glibc ab 2.35)** – `KMdigi-x86_64.AppImage` speichern und einmal ausführbar machen.
+
+  ```bash
+  chmod +x KMdigi-x86_64.AppImage
+  ```
+
+## Start der Software
+
+**Windows:** Öffne **KMdigi** mit Doppelkick.
+
+**Linux:** Starte unter Linux das AppImage per Doppelklick.
+
+Falls KMdigi beim Doppelklick nicht startet, öffne ein Terminal im Ordner der AppImage-Datei und versuche diesen Befehl.
+
+```bash
+./KMdigi-x86_64.AppImage --appimage-extract-and-run
+```
+
+**minimal erforderliche Grundeinstellung:**
+
+Wähle unter **Setup → Audio-Einstellungen** die Audio-Geräte (meist werden das USB Geräte sein) und oben unter **Modul** die Betriebsart. KMdigi speichert die Auswahl.
+
+## Hardware und Audioanschluss
+
+### Funkgerät am Beispiel des IC-9700
+
+Verbinde den IC-9700 per USB mit dem Rechner. Wähle sein USB-Audiogerät für **Aufnahme** und **Wiedergabe**. Am Funkgerät die USB-Audioausgabe auf **AF** stellen, für Sendebetrieb in **USB-D** den Eingang **DATA MOD** auf **USB**. Die Sendetaste (PTT) bedienst du am Funkgerät oder extern. Für QO-100 brauchst du passende Frequenzumsetzer. [Icom-Handbuch](https://icomuk.co.uk/files/icom/PDF/productManual/IC-9700_ENG_Basic_6.pdf)
+
+### SDR über eine virtuelle Soundkarte
+
+Leite das USB-Audio aus dem SDR über ein virtuelles Audiogerät an KMdigi. Unter Windows etwa **CABLE Input** im SDR und **CABLE Output** als Aufnahme in KMdigi wählen. Unter Linux den **Monitor** eines virtuellen PipeWire- oder PulseAudio-Ausgangs aufnehmen. Für reinen Empfang die Wiedergabe auf **Deaktiviert** stellen. [VB-CABLE](https://vb-audio.com/Cable/)
+
+![Audio-Einstellungen in KMdigi mit Aufnahme und Wiedergabe](docs/screenshots/audio-einstellungen.png)
+
+## Betriebsarten
+
+Für die Frequenz gilt der [Schmalband-Bandplan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/).
+
+### RTTY
+
+Text senden und empfangen. Die beiden Töne auf **2125 Hz (Mark)** und **2295 Hz (Space)** legen. Zum Senden **Senden beginnen** wählen und Text eingeben.
+
+Das RTTY Modem ist bidirektional: die vom Satelliten zurückgesandten Töne werden sofort wieder dekodiert. Man sieht also das Echo der eigenen Eingaben.
+
+### SSTV
+
+Ein Bild öffnen, das Sendeformat (Martin-1 usw.) wählen und **Senden** drücken. Beim Empfang den **Synchronton auf 1200 Hz** abstimmen und den Audiobereich bis **2300 Hz** durchlassen.
+
+Vor dem Senden kann man Text dem Bild überlagern. Außer den Rufzeichen auch noch bis zu 5 freie Texte. Damit kann man ein ganzes QSO zusammenstellen. Siehe Menü: Bild, Textoverlay
+
+### KG-STV
+
+Zum Senden Bild öffnen, Rufzeichen eintragen und die herkömmlichen Betriebsarten **MSK**, **4L-FSK** wählen, oder die neuen High-Speed Betriebsarten 8APSK oder QPSK wählen. Diese neuen Betriebsarten haben eine robuste Modulation und FEC und sind für zuverlässige Bildübertragung besonders geeignet.
+Beim Empfang von MSK oder 4L-FSK kann KMdigi die Modulation automatisch erkennen. Die Signalmitte auf **1500 Hz** legen, die äußeren Sollmarken liegen bei **1200 und 1800 Hz**.
+Bei 8APSK oder QPSK ist knapp links vom Signal ein Hilfsträger, den man in den Bereich 100 bis 500 Hz abstimmen sollte. Ein stehendes Konstellationsdiagramm zeigt wenn der Empfänger eingerastet ist.
+
+### Wasserfalltext
+
+Kurze Grüße werden direkt im Wasserfall lesbar. Gib bis zu **24 Zeichen** ein und wähle **Senden**. Beim Empfang das Signal im markierten Bereich von etwa **525 bis 2475 Hz** halten.
+
+### QO-100-PSK-Bake
+
+Die PSK-Bake bei **10489,750 MHz** suchen und ihre Mitte im USB-Audio auf **1500 Hz** legen. Nach etwa **20 Sekunden** wertet KMdigi das erste Audiofenster aus.
+
+### QO-100-MM-Bake
+
+Suche die Multimedia-Bake bei **10489,9935 MHz**. Stimme so ab, dass im USB-Audio der **Hilfsträger bei 100 Hz** und die **8APSK-Datenmitte bei 1500 Hz** liegen. Das Audiofilter sollte etwa **60 bis 2940 Hz** durchlassen, damit der Hilfsträger erhalten bleibt.
+
+![MM-Bakenmonitor mit 100-Hz-Hilfsträger und 1500-Hz-Datenmarke bei einem lokalen Testsignal](docs/screenshots/mm-bake.png)
+
+*Abstimmbeispiel mit lokalem Testsignal.*
+
+## Lizenzen
+
+Die Module führen ihre Lizenztexte im Quellbaum.
+
+- **MIT** – [KG-STV](kgstv/LICENSE)
+- **GPL-3.0-or-later** – [SSTV](sstv/LICENSE), [Wasserfalltext](wftext/LICENSE), [HS-Modem](hsmodem/LICENSE), [MM-Bake](mmbake/LICENSE)
+- **GPL-3.0-only** – [PSK-Bake](pskbake/third_party/qo100-psk/COPYING)
+
+[Technische Dokumentation und Build-Anleitung](gui/README.md)
