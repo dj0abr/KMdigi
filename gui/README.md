@@ -1,0 +1,130 @@
+# KMdigi
+
+KMdigi ist die gemeinsame Qt-Oberfläche für die Amateurfunkmodule KMrtty, KMsstv, KMkgstv, KMhsmodem, KMwaterfalltext, KMpskbake und KMmmbake. Die Betriebsart lässt sich bei offenem Audiogerät wechseln. KMdigi startet das Audio mit den gespeicherten Geräten automatisch. Über **Setup → Audio-Einstellungen** lassen sich Eingang und Ausgang wechseln oder nach einem Audiostartfehler erneut öffnen. RTTY erzeugt erst nach **Senden beginnen** Sendetöne und verarbeitet dann die Eingaben im Sendefeld. Bei SSTV ein Bild öffnen oder ablegen, das Format wählen und **Senden** drücken. Qt lädt die Vorschau und passt sie proportional an die verfügbare Fläche an. Die Vorschau ist auch verfügbar, wenn sich kein Audiogerät öffnen lässt. Beim Senden lädt libKMsstv die ausgewählte Datei und bereitet sie für die Übertragung vor. Das Ende eines SSTV-Empfangs zeigt das GUI anhand der Endemeldung des Modems an.
+
+Unter **Setup → Sprache** lässt sich zwischen **Deutsch** und **English** wählen. Die Oberfläche wechselt sofort die Sprache. KMdigi speichert die Auswahl für weitere Starts.
+
+Der Regler **RX-Pegel** in der Statusleiste liest und ändert bei laufender Aufnahme den Systempegel des Aufnahmegeräts. Das wirkt auch auf andere Anwendungen, die dasselbe Aufnahmegerät verwenden. Unter Linux verwendet KMdigi dafür PulseAudio oder die PulseAudio-Schnittstelle von PipeWire, unter Windows den WASAPI-Systemmixer. Der Regler **Sendepegel** zeigt 0 bis 100 % des Wiedergabepegels der gewählten Betriebsart.
+Bei 100 % verwendet KMdigi 250 % für 8APSK und QPSK, 140 % für MSK und 4L-FSK
+sowie 55 % für RTTY und SSTV. Werte dazwischen skalieren den jeweiligen Pegel linear.
+Die Verstärkung erfolgt im Gleitkomma-Wiedergabestrom. Der Wasserfall zeigt das von libKMaudio berechnete Empfangsspektrum mit den Sollfrequenzen der Betriebsart. Nach einem Stoppsignal kann bereits gepuffertes Audio kurz nachlaufen. Beim RTTY-Sendestopp verwirft `libKMrtty` wartenden Text und Sendesymbole. Der Empfang läuft weiter.
+
+Für **Wasserfalltext** die Betriebsart im Modulfeld wählen, einen Sendetext
+mit bis zu 24 Zeichen eingeben und **Rasterzeile** sowie **Textpegel**
+einstellen. Die Rasterdauer reicht von 100 bis 400 ms in 20-ms-Schritten.
+Der Textpegel skaliert das erzeugte Signal, der Sendepegel oben die
+Audioausgabe. Bei gestartetem Audio mit aktivierter Wiedergabe beginnt
+**Senden** die Übertragung. Sie endet automatisch oder per **Senden stoppen**.
+Der Empfangswasserfall zeigt die Schrift von links nach rechts und verwendet ein
+64-ms-FFT-Fenster mit 20 ms zwischen den angezeigten Zeilen. Unter **Setup → FFT-Mittelung**
+lässt sich die Kombination zweier FFTs pro Betriebsart ein- oder ausschalten.
+Bei Wasserfalltext ist sie standardmäßig aus.
+
+**Wasserfall-ID** in der oberen Leiste kündigt RTTY-, SSTV- und KG-STV-Sendungen
+als Wasserfalltext an, etwa `KMDIGI SSTV MARTIN1`, `KMDIGI KG-STV MSK` oder
+`KMDIGI RTTY`. Die Kennung verwendet 100 ms pro Rasterzeile. Danach startet
+die eigentliche Sendung automatisch. **Stopp** während der Kennung bricht die
+gesamte Sendung ab. Im Modus Wasserfalltext ist die Checkbox deaktiviert.
+
+Für **QO100-PSK-Bake** den Empfänger so abstimmen, dass die Bake im USB-Audio
+etwa bei 1500 Hz liegt. Beim Wechsel in den Modus beginnt der Empfang.
+Geprüfte Bakenrahmen erscheinen fortlaufend im Textfeld. Das erste Audiofenster wird
+nach 20 Sekunden ausgewertet. Der Modus dient dem Empfang.
+
+Für **QO100 MM-Bake** den Empfänger mit USB und ausreichend breitem Durchlass
+auf die Multimedia-Bake abstimmen. Die Sollmarken liegen bei 100 Hz für den
+Piloten und 1500 Hz für die 8APSK-Datenmitte. Das nominale Datenband reicht
+von etwa 60 bis 2940 Hz. CW-Skimmer und DX-Cluster erscheinen
+links, vollständig geprüfte Bulletins rechts. Über **Vergrößern** lässt sich
+das aktuelle Bulletin separat lesen. Neben Spektrum und Wasserfall zeigt
+die Konstellation die empfangenen I/Q-Symbole und den Synchronisationsstatus.
+
+## Einstellungen
+
+KMdigi speichert Audio-Geräte, Betriebsart, Sendepegel und Fenstergeometrie im Benutzerprofil sowie KG-STV-Rufzeichen, Sende- und Empfangsmodulation, SSTV-Sendeformat, Rasterdauer und Textpegel für Wasserfalltext sowie Wasserfall-ID, Wasserfallgrenzen und FFT-Mittelung. Die Wasserfallgrenzen **Min** und **Max** werden pro Betriebsart gespeichert.
+Innerhalb von KG-STV hat jede Empfangsmodulation eigene Werte. Beim Wechsel
+stellt KMdigi das zugehörige Wertepaar wieder her. Beim ersten Aufruf eines
+Profils dienen die bisherigen globalen Werte als Ausgangspunkt.
+Das Rufzeichen wird bei der Eingabe gespeichert. Ein leeres Feld löscht das gespeicherte Rufzeichen.
+
+Alle Einstellungen verwenden dieselbe Qt-`QSettings`-Ablage für `lwkit/KMdigi`. Die Schlüssel stehen in [`src/settings.hpp`](src/settings.hpp). Neue Einstellungen erhalten einen Schlüssel in der passenden Gruppe und einen Standardwert beim Laden. Moduloberflächen binden ihre Werte in `ModePage::bindSettings` an. Auswahllisten speichern mit `settings::bindChoice` den Wert des Eintrags aus `itemData()`.
+
+## UDP-Verbindungen
+
+KMdigi startet den Thread von libKMaudio mit `startUdpControl()`. Die GUI-Klasse `AudioInterface` sendet über `UdpRxTx` alle Geräteabfragen, Einstellungen und Steuerbefehle an `127.0.0.1:47126`. Der Audiothread verarbeitet die Befehle und sendet Soundkartenliste, Antworten, FFT und Status an `127.0.0.1:47127`. Das [Audio-UDP-Protokoll](../audio/README.md#steuerung-für-austauschbare-oberflächen) beschreibt den Start und alle Nachrichten für ein anderes GUI.
+
+libKMaudio sendet das Empfangs-PCM direkt an das aktive Modem auf `127.0.0.1:47120`. RTTY, SSTV, KG-STV mit HSmodem und Wasserfalltext senden Sende-PCM an libKMaudio auf `127.0.0.1:47121`. Beim Moduswechsel gibt das bisherige Modem seinen Empfangsport frei. Wasserfalltext verwendet nur den Wiedergabeport.
+
+Im RTTY-Modus startet KMdigi den Worker mit `startUdpControl()`. Der GUI-Adapter sendet Konfiguration, Sendesteuerung und Text über `UdpRxTx` an `127.0.0.1:47122`. Antworten, Empfangstext und Status kommen auf `127.0.0.1:47123` an. [RTTY-UDP-Protokoll](../rtty/README.md#steuerung-aus-kmdigi-und-anderen-oberflächen)
+
+Im SSTV-Modus startet KMdigi den libKMsstv-Steuerthread mit `startUdpControl()`. Befehle zur Konfiguration und Sendesteuerung gehen an `127.0.0.1:47128`. Antworten, Bilddatagramme und Status kommen auf `127.0.0.1:47124` an. [SSTV-UDP-Protokoll](../sstv/README.md#steuerung-aus-kmdigi-und-anderen-oberflächen)
+
+Im Modus **KG-STV** stehen TX- und RX-Bild nebeneinander. Zum Senden ein PNG-, JPEG- oder BMP-Bild öffnen oder ablegen, das Rufzeichen eingeben, unter **TX-Modulation** MSK oder 4L-FSK einstellen und **Senden** wählen. Standard ist MSK. Beide Sendemodi nutzen NORM-Codierung und schneiden das Bild mittig auf 4:3 zu. Die RX-Modulation lässt sich auch bei laufendem Audio auf Automatisch, MSK oder 4L-FSK umschalten. Während der Sendung ist die Auswahl gesperrt. Befehle gehen an `127.0.0.1:47129`. Bilddaten, Antworten und Status kommen auf `127.0.0.1:47125` an. Die PCM-Ports sind 47120 und 47121. [KG-STV-UDP-Protokoll](../kgstv/README.md#steuerung-aus-kmdigi-und-anderen-oberflächen)
+
+Unter **KG-STV** stehen außerdem **8APSK.6000bps** und **QPSK.4410bps** in den
+Modulationslisten zur Auswahl. Bei Auswahl eines dieser Modi wechseln TX und RX
+gemeinsam und verwenden intern libKMhsmodem. Bildauswahl, Textoverlay und
+Senden/Stopp stehen auf derselben Arbeitsfläche zur Verfügung. Das Rufzeichenfeld
+ist in diesen beiden Modi deaktiviert. KMdigi bereitet PNG-, JPEG- und BMP-Bilder
+als JPEG bis 640 × 480 Pixel und 200.000 Bytes auf. Neue Sendebilder enthalten
+JPEG-Restart-Marker und einen KMdigi-Index in einem APP15-Segment. Nach Empfang
+des JPEG-Headers zeigt KMdigi vollständige Bildstreifen auch hinter einer Lücke.
+Fehlende Streifen bleiben dunkel. Für JPEG-Dateien ohne diesen Index baut KMdigi
+die Vorschau aus dem zusammenhängenden Dateianfang auf. Vollständig empfangene
+Dateien öffnen sich als gewöhnliche JPEG-Bilder. KMdigi und HSmodem binden beim
+Start je einen freien UDP-Port für Steuerbefehle, Antworten, Status, Bilder
+und I/Q-Daten. Das Konstellationsdiagramm neben Spektrum und Wasserfall
+zeigt die empfangenen Symbole und den Synchronisationsstatus für 8APSK
+und QPSK. Die PCM-Ports sind 47120 und 47121.
+[HSmodem-UDP-Protokoll](../hsmodem/README.md#udp-schnittstelle)
+
+Im Modus **Wasserfalltext** gehen Text und Einstellungen an
+`127.0.0.1:47130`. Antworten und Status kommen auf `127.0.0.1:47131` an.
+[Wasserfalltext-UDP-Protokoll](../wftext/README.md#udp-schnittstelle-für-kmdigi)
+
+Im Modus **QO100-PSK-Bake** startet KMdigi den Decoderthread direkt. Dieser
+empfängt das Audio auf Port 47120 und sendet den geprüften Text über UDP an
+`127.0.0.1:47134`. [PSK-Bakenprotokoll](../pskbake/README.md)
+
+Im Modus **QO100 MM-Bake** konfiguriert KMdigi den Decoder über Port 47135.
+Auf Port 47136 empfängt KMdigi Text, Bulletin-Teile und I/Q-Punkte für
+die Konstellation. [MM-Bakenprotokoll](../mmbake/README.md#udp-protokoll)
+
+Die sendenden Module senden Start-, Ende- und Abbruchmarkierungen direkt aus demselben Socket wie ihr PCM an den Wiedergabeport von `libKMaudio`. Die Endemarkierung folgt auf die letzten PCM-Pakete. Eine beim Moduswechsel neu konfigurierte Sitzungsnummer ordnet die Markierungen dem aktiven Modem zu. Das Format steht in `common/include/lwkit/ModuleEvent.hpp`.
+
+## Linux
+
+Die Qt-6-Werkzeuge sind auf Debian, Ubuntu und Linux Mint über `qt6-base-dev`, `qt6-l10n-tools` und `qt6-translations-l10n` verfügbar. Alternativ unterstützt das Projekt Qt 5.15 mit `qtbase5-dev`, `qttools5-dev-tools` und `qttranslations5-l10n`. Außerdem werden ein C++17-Compiler, CMake ab 3.20, Ninja und die
+JPEG-Entwicklungsbibliothek (`libjpeg-dev`) benötigt. Für den RX-Systempegel beim Kompilieren von libKMaudio zusätzlich `pkg-config` und `libpulse-dev` installieren. Für den Bau von KMmmbake werden `zlib1g-dev` und `libxml2-dev` benötigt. Bei einem Bibliotheksbuild aus den Modulquellen wird auch Git benötigt.
+
+```sh
+./scripts/build.sh
+./dist/linux/bin/KMdigi
+```
+
+Das Skript baut und testet die Anwendung. Es verwendet bevorzugt die CMake-Pakete in `../audio/dist/linux`, `../rtty/dist/linux`, `../sstv/dist/linux`, `../kgstv/dist/linux`, `../hsmodem/dist/linux`, `../wftext/dist/linux`, `../pskbake/dist/linux` und `../mmbake/dist/linux`. KMdigi benötigt KMaudio ab 1.6, KMrtty ab 1.2, KMsstv ab 1.3, KMkgstv ab 1.4, KMhsmodem ab 1.4, KMmmbake ab 1.1 sowie KMwaterfalltext und KMpskbake ab 1.0. Fehlende oder zu alte Pakete baut das Skript aus den Nachbarquellen in das eigene Buildverzeichnis. Über `KMAUDIO_PREFIX`, `KMRTTY_PREFIX`, `KMSSTV_PREFIX`, `KMKGSTV_PREFIX`, `KMHSMODEM_PREFIX`, `KMWATERFALLTEXT_PREFIX`, `KMPSKBAKE_PREFIX` und `KMMMBAKE_PREFIX` lassen sich stattdessen eigene Installationen auswählen. `KMDIGI_MODULE_SOURCE_DIR` verweist optional auf ein anderes Elternverzeichnis mit `audio`, `rtty`, `sstv`, `kgstv`, `hsmodem`, `wftext`, `pskbake` und `mmbake`. `KMDIGI_BUILD_DIR` und `KMDIGI_INSTALL_DIR` überschreiben die Ausgabeorte. Für einen Bibliotheksbuild aus den Quellen lädt CMake die Drittanbieterabhängigkeiten beim ersten Mal per Git oder als Quellarchiv.
+
+## Windows x64 mit MSYS2 UCRT64
+
+In der **UCRT64-Shell** die Werkzeuge des UCRT64-Kits installieren und aus dem KMdigi-Verzeichnis bauen.
+
+```sh
+pacman -S --needed git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+    mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-qt6-base \
+    mingw-w64-ucrt-x86_64-qt6-tools mingw-w64-ucrt-x86_64-qt6-translations \
+    mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libxml2
+bash scripts/build.sh
+./dist/windows/bin/KMdigi.exe
+```
+
+Die Module verwenden beim Bau den gemeinsamen Protokollheader aus `../common/include`. Die Modul-DLLs werden neben `KMdigi.exe` installiert. Qt, der Qt-Plattformtreiber und die Compilerlaufzeit kommen aus demselben MSYS2-UCRT64-Kit. Für den Start außerhalb der Shell muss dessen `ucrt64/bin` im Windows-`PATH` stehen oder die Laufzeitausstattung muss mit der Anwendung verteilt werden. Vorhandene Modulpakete unter `../audio/dist/windows`, `../rtty/dist/windows`, `../sstv/dist/windows`, `../kgstv/dist/windows`, `../hsmodem/dist/windows`, `../wftext/dist/windows`, `../pskbake/dist/windows` und `../mmbake/dist/windows` müssen mit derselben UCRT64-Toolchain gebaut sein.
+
+## Tests
+
+`ctest --test-dir build/linux --output-on-failure` prüft ohne Soundkarte die UDP-Steuerung von Audio, RTTY, SSTV und KG-STV, RTTY-Text und SSTV-Bildzeilen im direkten UDP-Rundlauf, HSmodem-Bilder in beiden Modulationen mit der KG-STV-Oberfläche und JPEG-Vorschau bei einem fehlenden Funkblock, den exklusiven Portwechsel, Statusereignisse, TX-Abbruchmarkierungen, Wasserfalltext mit Rasterdauer und Pegel, SSTV-Ladefehler, Vorschau, Empfangs-Endemeldung und den Wechsel der Qt-Arbeitsfläche. Für die MM-Bake prüft der Test zusätzlich die drei Textbereiche, das Zusammensetzen von Bulletin-Teilen und den Ablauf der Konstellationsanzeige bei ausbleibenden Daten. Die FFT und das Spektrumformat werden im KMaudio-Projekt separat getestet. Das Testprogramm kann zusätzlich reale oder virtuelle Audiogeräte prüfen. Dazu vor CTest die Gerätenamen aus dem Setup in `KMDIGI_TEST_CAPTURE` und `KMDIGI_TEST_PLAYBACK` setzen. Dieser Test startet die Audiogeräte und prüft Spektrum-Empfang per UDP, den Moduswechsel sowie die Wiederherstellung nach einer fehlgeschlagenen Gerätewahl.
+
+## Weitere Module
+
+Ein Modul ergänzt einen Eintrag in `src/modes.cpp`, einen `Modem`-Adapter, eine `ModePage` und ein Frequenzprofil. Das Modem erhält die Ports bei seiner Aktivierung. Das Modem tauscht PCM direkt mit libKMaudio über die konfigurierten UDP-Ports aus.
+
+KMsstv, der darin enthaltene SSTV-Kern und KMwaterfalltext stehen unter GPL-3.0-or-later. Das Buildskript übernimmt die Lizenztexte aus den Modulpaketen, soweit diese dort vorliegen.

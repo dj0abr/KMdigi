@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/i18n">
+        <file>kmdigi_de.qm</file>
+        <file>kmdigi_en.qm</file>
+        <file alias="qtbase_de.qm">@qt_translations_dir@/qtbase_de.qm</file>
+    </qresource>
+</RCC>
