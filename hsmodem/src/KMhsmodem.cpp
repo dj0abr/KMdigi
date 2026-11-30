@@ -174,16 +174,20 @@ public:
             due_ = now;
         }
 
-        std::array<std::uint8_t, pcmPacketSamples * 2> pcm;
-        for (unsigned n = 0; n < pcmPacketSamples; ++n) {
-            const auto sample = static_cast<std::uint16_t>(
-                std::lround(samples_[offset_ + n] * gain_ * 32768));
-            pcm[2 * n] = static_cast<std::uint8_t>(sample);
-            pcm[2 * n + 1] = static_cast<std::uint8_t>(sample >> 8);
+        // A worker wakeup can cover more than one 10 ms PCM packet.
+        // The deadline reset above bounds the catch-up burst to five packets.
+        while (due_ <= now && offset_ < samples_.size()) {
+            std::array<std::uint8_t, pcmPacketSamples * 2> pcm;
+            for (unsigned n = 0; n < pcmPacketSamples; ++n) {
+                const auto sample = static_cast<std::uint16_t>(
+                    std::lround(samples_[offset_ + n] * gain_ * 32768));
+                pcm[2 * n] = static_cast<std::uint8_t>(sample);
+                pcm[2 * n + 1] = static_cast<std::uint8_t>(sample >> 8);
+            }
+            socket.write(pcm.data(), pcm.size());
+            offset_ += pcmPacketSamples;
+            due_ += 10ms;
         }
-        socket.write(pcm.data(), pcm.size());
-        offset_ += pcmPacketSamples;
-        due_ += 10ms;
         return false;
     }
 
