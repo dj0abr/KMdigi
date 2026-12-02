@@ -81,6 +81,12 @@ Send and receive text. Tune the two tones to **2125 Hz (mark)** and **2295 Hz (s
 
 The modem also decodes the tones relayed back by the satellite while you transmit, so you can see your own text echoed back.
 
+### FT4/8
+
+Select **FT4** or **FT8** in the **FT4/8** module. Click a selectable station in the receive list to call it.
+
+In **Auto mode**, KMdigi can answer other stations' CQ calls and direct calls or repeatedly call CQ itself. Auto mode stays active after a QSO.
+
 ### SSTV
 
 Open an image, choose the transmission format (such as Martin-1) and click **Transmit**. When receiving, tune the **sync tone to 1200 Hz** and let audio frequencies up to **2300 Hz** pass through.

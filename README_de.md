@@ -81,6 +81,12 @@ Text senden und empfangen. Die beiden Töne auf **2125 Hz (Mark)** und **2295 Hz
 
 Das RTTY Modem ist bidirektional: die vom Satelliten zurückgesandten Töne werden sofort wieder dekodiert. Man sieht also das Echo der eigenen Eingaben.
 
+### FT4/8
+
+Wähle im Modul **FT4/8** zwischen **FT4** und **FT8**. Ein Klick auf eine anklickbare Station im Empfangsfenster startet einen Anruf.
+
+Im **Auto-Modus** beantwortet KMdigi wahlweise fremde CQ-Rufe und Direktanrufe oder ruft selbst wiederholt CQ. Nach einem QSO bleibt der Auto-Modus aktiv.
+
 ### SSTV
 
 Ein Bild öffnen, das Sendeformat (Martin-1 usw.) wählen und **Senden** drücken. Beim Empfang den **Synchronton auf 1200 Hz** abstimmen und den Audiobereich bis **2300 Hz** durchlassen.
