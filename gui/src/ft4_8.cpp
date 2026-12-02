@@ -217,7 +217,7 @@ FtPage::FtPage(QWidget* parent)
     connect(decodes_, &QTableWidget::cellEntered, this, [this](int row, int) { setDecodeCursor(row); });
     connect(decodes_, &QTableWidget::viewportEntered, this, [this] { setDecodeCursor(-1); });
     connect(decodes_->verticalScrollBar(), &QScrollBar::valueChanged, this, &FtPage::refreshDecodeCursor);
-    connect(decodes_, &QTableWidget::cellActivated, this, [this](int row, int) {
+    connect(decodes_, &QTableWidget::cellClicked, this, [this](int row, int) {
         if (!canCallDecode(row)) return;
         ft8::Command command(Type::StartQso);
         command.selected = decodeAt(*decodes_, row);
@@ -237,7 +237,7 @@ FtPage::FtPage(QWidget* parent)
         modeLabel->setText(tr("Betriebsart"));
         slot_->setAccessibleName(tr("UTC-Zeitschlitz"));
         decodes_->setHorizontalHeaderLabels({tr("UTC"), tr("dB"), tr("DT (s)"), tr("Hz"), tr("Nachricht")});
-        decodes_->setToolTip(tr("Doppelklick auf eine anklickbare Station startet einen Anruf."));
+        decodes_->setToolTip(tr("Ein Klick auf eine anklickbare Station startet einen Anruf."));
         activityLabel->setText(tr("Eigene Nachrichten"));
         callLabel->setText(tr("Eigenes Rufzeichen"));
         locatorLabel->setText(tr("QTH-Locator"));
@@ -287,6 +287,11 @@ void FtPage::saveStation()
 void FtPage::setRadioState(bool canTransmit, bool transmitting)
 {
     canTransmit_ = canTransmit;
+    if (transmitting_ != transmitting) {
+        slot_->setStyleSheet(transmitting
+            ? QStringLiteral("QProgressBar::chunk { background: #d84a4a; }")
+            : QString{});
+    }
     transmitting_ = transmitting;
     if (!canTransmit_) {
         busy_ = false;
@@ -368,8 +373,6 @@ void FtPage::updateClock()
 
 void FtPage::addDecode(const ft8::Decode& decode)
 {
-    auto* scrollbar = decodes_->verticalScrollBar();
-    const bool follow = scrollbar->value() == scrollbar->maximum();
     if (decodes_->rowCount() >= maxDecodes) decodes_->removeRow(0);
     const auto row = decodes_->rowCount();
     decodes_->insertRow(row);
@@ -384,8 +387,9 @@ void FtPage::addDecode(const ft8::Decode& decode)
         decodes_->setItem(row, col, item);
     }
     decodes_->item(row, 4)->setData(Qt::UserRole, QVariant::fromValue(decode));
-    decodes_->setRowHidden(row, onlyCq_->isChecked() && decode.message.kind != ft8::Kind::CQ);
-    if (follow) decodes_->scrollToBottom();
+    const bool hidden = onlyCq_->isChecked() && decode.message.kind != ft8::Kind::CQ;
+    decodes_->setRowHidden(row, hidden);
+    if (!hidden) decodes_->scrollToBottom();
 
     const auto own = callsign_->text().trimmed().toUpper().toStdString();
     if (!own.empty() && (decode.message.destination == own || decode.message.source == own)) {
@@ -395,11 +399,9 @@ void FtPage::addDecode(const ft8::Decode& decode)
 
 void FtPage::addActivity(const QString& line)
 {
-    auto* scrollbar = activity_->verticalScrollBar();
-    const bool follow = scrollbar->value() == scrollbar->maximum();
-    const auto remembered = scrollbar->value();
     activity_->appendPlainText(line);
-    if (!follow) scrollbar->setValue(remembered);
+    auto* scrollbar = activity_->verticalScrollBar();
+    scrollbar->setValue(scrollbar->maximum());
 }
 
 void FtPage::filterDecodes()
@@ -408,6 +410,7 @@ void FtPage::filterDecodes()
         decodes_->setRowHidden(row, onlyCq_->isChecked() &&
                                     decodeAt(*decodes_, row).message.kind != ft8::Kind::CQ);
     }
+    decodes_->scrollToBottom();
     refreshDecodeCursor();
 }
 

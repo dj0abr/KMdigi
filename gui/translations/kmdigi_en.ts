@@ -1037,8 +1037,8 @@ Tune the beacon center to the 1500 Hz marker.</translation>
             <translation>Message</translation>
         </message>
         <message>
-            <source>Doppelklick auf eine anklickbare Station startet einen Anruf.</source>
-            <translation>Double-click a callable station to start a call.</translation>
+            <source>Ein Klick auf eine anklickbare Station startet einen Anruf.</source>
+            <translation>Click a callable station to start a call.</translation>
         </message>
         <message>
             <source>Eigene Nachrichten</source>

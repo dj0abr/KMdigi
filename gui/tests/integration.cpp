@@ -43,6 +43,8 @@
 #include <QNetworkDatagram>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QScrollBar>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -1135,7 +1137,24 @@ void Integration::ftWorkspace()
     QTRY_COMPARE(table->viewport()->cursor().shape(), Qt::ArrowCursor);
     hover(1);
     QTRY_COMPARE(table->viewport()->cursor().shape(), Qt::PointingHandCursor);
+    auto* slot = page->findChild<QProgressBar*>();
+    QVERIFY(slot);
+    int calls = 0;
+    const auto callConnection = connect(page, &FtPage::commandRequested, &window,
+                                        [&](const ft8::Command& request) {
+        if (request.type == ft8::Command::Type::StartQso) ++calls;
+    });
+    const auto click = [table](int row) {
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          table->visualItemRect(table->item(row, 4)).center());
+    };
+    click(2);
+    QCOMPARE(calls, 0);
+    click(1);
+    QCOMPARE(calls, 1);
+    disconnect(callConnection);
     page->setRadioState(true, true);
+    QVERIFY(slot->styleSheet().contains(QStringLiteral("#d84a4a")));
     QCOMPARE(table->viewport()->cursor().shape(), Qt::ArrowCursor);
     QVERIFY(!cqButton->isEnabled() && abort->isEnabled());
     std::optional<ft8::Command::Type> command;
@@ -1145,11 +1164,28 @@ void Integration::ftWorkspace()
     abort->click();
     QVERIFY(command == ft8::Command::Type::Abort);
     page->setRadioState(true, false);
+    QVERIFY(slot->styleSheet().isEmpty());
     QVERIFY(cqButton->isEnabled());
 
     onlyCq->setChecked(true);
     QVERIFY(!table->isRowHidden(0));
     QVERIFY(table->isRowHidden(1));
+
+    onlyCq->setChecked(false);
+    auto* activity = page->findChild<QPlainTextEdit*>(QStringLiteral("ftActivity"));
+    QVERIFY(activity);
+    callsign->setText(QStringLiteral("K1ABC"));
+    for (int i = 0; i < 80; ++i) {
+        page->updateFt({{directed}, {}});
+    }
+    for (auto* scrollbar : {table->verticalScrollBar(), activity->verticalScrollBar()}) {
+        QTRY_VERIFY(scrollbar->maximum() > 0);
+        scrollbar->setValue(0);
+    }
+    page->updateFt({{directed}, {}});
+    QTRY_COMPARE(table->verticalScrollBar()->value(), table->verticalScrollBar()->maximum());
+    QTRY_COMPARE(activity->verticalScrollBar()->value(), activity->verticalScrollBar()->maximum());
+    onlyCq->setChecked(true);
 
     submode->setCurrentIndex(submode->findData(int(ft8::Mode::FT4)));
     QCOMPARE(table->rowCount(), 0);

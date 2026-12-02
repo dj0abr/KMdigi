@@ -147,7 +147,7 @@ Aussendungen und empfangene Nachrichten mit dem eigenen Rufzeichen.
 
 Für TX Rufzeichen und Locator eintragen und ein Wiedergabegerät auswählen.
 **CQ rufen** startet im gewählten oder automatisch gefundenen Slot.
-Ein Doppelklick auf eine empfangene Station ruft sie an. Im Auto-Modus
+Ein Klick auf eine empfangene Station ruft sie an. Im Auto-Modus
 kann libft8 auf CQ und Direktanrufe antworten oder selbst wiederholt CQ
 rufen. **Abbrechen** stoppt die Wiedergabe und schaltet den Auto-Modus aus.
 Die PTT wird wie bei den anderen Betriebsarten am Funkgerät oder
