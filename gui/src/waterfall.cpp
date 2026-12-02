@@ -62,8 +62,9 @@ public:
         setMinimumHeight(163);
     }
 
-    void setProfile(const ModeSpec& mode)
+    void setProfile(const ModeSpec& mode, bool compact)
     {
+        compact_ = compact;
         name_ = mode.name;
         profile_ = mode.waterfall;
         horizontal_ = profile_.resolution == kmaudio::SpectrumResolution::waterfallText;
@@ -192,10 +193,14 @@ protected:
             const auto column = x(hz);
             painter.setPen(QColor(43, 63, 82, 145));
             painter.drawLine(QPointF(column, spectrum.top()), QPointF(column, frequencyAxis));
-            const auto label = hz == profile_.highHz ? tr("%1 Hz").arg(hz) : QString::number(hz);
+            const auto number = compact_ ? hz / 1000 : hz;
+            const auto label = hz == profile_.highHz
+                ? (compact_ ? tr("%1 kHz").arg(number) : tr("%1 Hz").arg(number))
+                : QString::number(number);
             const auto labelWidth = painter.fontMetrics().horizontalAdvance(label) + 4;
+            const auto lastLabelRight = column + (compact_ ? 14 : 0);
             const auto labelRect = hz == profile_.highHz
-                ? QRectF(column - labelWidth, frequencyAxis, labelWidth, 20)
+                ? QRectF(lastLabelRight - labelWidth, frequencyAxis, labelWidth, 20)
                 : QRectF(column - labelWidth / 2.0, frequencyAxis, labelWidth, 20);
             painter.setPen(text);
             painter.drawText(labelRect, (hz == profile_.highHz ? Qt::AlignRight : Qt::AlignHCenter)
@@ -296,6 +301,7 @@ private:
     QVector<QVector<float>> history_;
     int historySeconds_ = standardHistorySeconds;
     bool horizontal_ = false;
+    bool compact_ = false;
     int head_ = 0;
     int count_ = 0;
     int min_ = defaultMinDb;
@@ -303,12 +309,15 @@ private:
 };
 
 Waterfall::Waterfall(QSettings& config, QWidget* parent)
-    : QWidget(parent), config_(config), plot_(new WaterfallPlot(this)),
+    : QWidget(parent), config_(config), plot_(new WaterfallPlot(this)), rangeControls_(new QWidget(this)),
       low_(new QSlider(Qt::Vertical, this)), high_(new QSlider(Qt::Vertical, this)),
       lowValue_(new QLabel(this)), highValue_(new QLabel(this))
 {
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(8, 7, 8, 7);
+    auto* ranges = new QHBoxLayout(rangeControls_);
+    ranges->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(rangeControls_);
     low_->setObjectName(QStringLiteral("waterfallMinDb"));
     high_->setObjectName(QStringLiteral("waterfallMaxDb"));
 
@@ -324,7 +333,7 @@ Waterfall::Waterfall(QSettings& config, QWidget* parent)
         column->addWidget(title);
         column->addWidget(slider, 1, Qt::AlignHCenter);
         column->addWidget(label);
-        layout->addLayout(column);
+        ranges->addLayout(column);
         return title;
     };
     auto* minimumLabel = addRange(low_, lowValue_, defaultMinDb);
@@ -357,7 +366,11 @@ Waterfall::Waterfall(QSettings& config, QWidget* parent)
     });
 }
 
-void Waterfall::setProfile(const ModeSpec& mode) { plot_->setProfile(mode); }
+void Waterfall::setProfile(const ModeSpec& mode, bool compact)
+{
+    rangeControls_->setVisible(!compact);
+    plot_->setProfile(mode, compact);
+}
 
 void Waterfall::setRangeProfile(const QString& id, int receiveMode)
 {

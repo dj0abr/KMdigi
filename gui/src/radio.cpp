@@ -31,6 +31,8 @@ Radio::Radio(QObject* parent)
     : QObject(parent), audio_(this), selection_(&modes().front())
 {
     qRegisterMetaType<UiText>("kmdigi::UiText");
+    qRegisterMetaType<FtStation>("kmdigi::FtStation");
+    qRegisterMetaType<FtUpdate>("kmdigi::FtUpdate");
     connect(&audio_, &AudioInterface::spectrumReady, this, [this](const auto& trace, const auto& row) {
         if (modem_) {
             emit spectrumReady(trace, row);
@@ -133,6 +135,28 @@ void Radio::setReceiveMode(const QString& id, int mode)
         modem_->setReceiveMode(mode);
     } catch (const std::exception& error) {
         emit statusChanged([detail = errorText(error)] { return tr("RX-Modulation: %1").arg(detail()); });
+    }
+}
+
+void Radio::setFtStation(const FtStation& station)
+{
+    ftStation_ = station;
+    if (selection_->id == QStringLiteral("ft4-8") && modem_) {
+        try {
+            static_cast<FtModem&>(*modem_).setStation(station);
+        } catch (const std::exception& error) {
+            deactivateMode();
+            emit statusChanged([detail = errorText(error)] { return tr("FT4/8: %1").arg(detail()); });
+            publishState();
+        }
+    }
+}
+
+void Radio::ftCommand(const ft8::Command& command)
+{
+    if (selection_->id == QStringLiteral("ft4-8") && modemReady_ && audioStarted_ &&
+        playbackKey_ != disabledDeviceKey) {
+        static_cast<FtModem&>(*modem_).command(command);
     }
 }
 
@@ -255,8 +279,14 @@ void Radio::applyDevices(const QString& captureKey, const QString& playbackKey)
 void Radio::activateMode()
 {
     const int mode = receiveModes_.value(selection_->id);
-    modem_ = selection_->id == QStringLiteral("kgstv") && isHsmodemMode(mode) ?
-        makeHsmodemInterface() : selection_->makeModem();
+    if (selection_->id == QStringLiteral("ft4-8")) {
+        auto ft = std::make_unique<FtModem>(audio_, ftStation_);
+        connect(ft.get(), &FtModem::updated, this, &Radio::ftUpdated);
+        modem_ = std::move(ft);
+    } else {
+        modem_ = selection_->id == QStringLiteral("kgstv") && isHsmodemMode(mode) ?
+            makeHsmodemInterface() : selection_->makeModem();
+    }
     modemSession_ = ++nextSession_;
     connect(modem_.get(), &Modem::eventReceived, this, &Radio::handleModemEvent, Qt::QueuedConnection);
     connect(modem_.get(), &Modem::payloadReceived, this, [this](const QByteArray& bytes) {
@@ -422,6 +452,11 @@ void Radio::stopTransmit(const QString& modeId)
 
 void Radio::sendText(const QString& modeId, const QByteArray& text)
 {
+    if (modeId == QStringLiteral("ft4-8") && modeId == selection_->id && modemReady_ &&
+        audioStarted_ && playbackKey_ != disabledDeviceKey) {
+        modem_->sendText(text);
+        return;
+    }
     if (modeId != QStringLiteral("rtty") || modeId != selection_->id ||
         !modem_ || !transmitting_ || stoppingTransmission_ || waterfallId_) {
         return;
@@ -493,6 +528,10 @@ void Radio::handleModemEvent(const QByteArray& packet)
         emit statusChanged([message] { return translateModuleMessage(message); });
         break;
     case EventKind::txStarted:
+        if (selection_->id == QStringLiteral("ft4-8") && !transmitting_) {
+            transmitting_ = true;
+            publishState();
+        }
         if (!stoppingTransmission_) {
             emit statusChanged([mode = selection_] { return tr("%1 sendet").arg(mode->displayName()); });
         }

@@ -23,12 +23,18 @@ module_dir=${KMDIGI_MODULE_SOURCE_DIR:-"$project_dir/.."}
 build_dir=${KMDIGI_BUILD_DIR:-"$project_dir/build/$platform"}
 install_dir=${KMDIGI_INSTALL_DIR:-"$project_dir/dist/$platform"}
 liquid_ref=10041f70cebbe3b97887e75bb41e48b73dda1b23
+ft8_source=${LIBFT8_SOURCE_DIR:-"$module_dir/../libft8"}
+ft8_prefix=${LIBFT8_PREFIX:-"$build_dir/dependencies/libft8"}
+if [[ -z ${LIBFT8_PREFIX:-} && ! -f $ft8_source/CMakeLists.txt ]]; then
+    printf '%s\n' 'libft8 fehlt. LIBFT8_SOURCE_DIR oder LIBFT8_PREFIX setzen.' >&2
+    exit 1
+fi
 
 package_dir() {
     local module=$1 prefix=$2 candidate config version_file minimum_minor=0
     local version_pattern='set\(PACKAGE_VERSION "1\.([0-9]+)\.'
     if [[ $module == KMaudio ]]; then
-        minimum_minor=6
+        minimum_minor=7
     elif [[ $module == KMkgstv ]]; then
         minimum_minor=4
     elif [[ $module == KMhsmodem ]]; then
@@ -95,6 +101,19 @@ configure_module KMhsmodem hsmodem "${KMHSMODEM_PREFIX:-}"
 configure_module KMwaterfalltext wftext "${KMWATERFALLTEXT_PREFIX:-}"
 configure_module KMpskbake pskbake "${KMPSKBAKE_PREFIX:-}" "-DLWKIT_SOURCE_DIR=$(native_path "$module_dir")"
 configure_module KMmmbake mmbake "${KMMMBAKE_PREFIX:-}" "-DLWKIT_SOURCE_DIR=$(native_path "$module_dir")"
+
+if [[ -z ${LIBFT8_PREFIX:-} ]]; then
+    ft8_build=$(native_path "$build_dir/modules/libft8")
+    cmake -S "$(native_path "$ft8_source")" -B "$ft8_build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF
+    cmake --build "$ft8_build" --parallel
+    cmake --install "$ft8_build" --prefix "$(native_path "$ft8_prefix")"
+fi
+module_options+=("-Dlibft8_ROOT=$(native_path "$ft8_prefix")")
+if [[ -f $ft8_prefix/share/doc/libft8/COPYING ]]; then
+    mkdir -p "$install_dir/licenses/libft8"
+    cp "$ft8_prefix/share/doc/libft8/"{COPYING,AUTHORS} "$install_dir/licenses/libft8/"
+fi
 
 build_native=$(native_path "$build_dir")
 cmake -S "$(native_path "$project_dir")" -B "$build_native" -G Ninja \

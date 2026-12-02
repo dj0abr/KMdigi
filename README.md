@@ -17,6 +17,7 @@ All you need to get started is receiver audio. The **PSK beacon** sends text, wh
 | Operating mode | Variant | Purpose |
 | --- | --- | --- |
 | RTTY | 45.45 baud | Standard amateur radio RTTY |
+| FT4/8 | FT4, FT8 | Weak-signal operation with UTC slots and automatic QSO sequencing |
 | SSTV | | Analogue image transmission |
 | | Martin-1 | |
 | | Martin-2 | |

@@ -3,7 +3,10 @@
 #include <KMaudio/AudioProtocol.hpp>
 #include <KMaudio/export.hpp>
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,6 +24,23 @@ struct Device {
 struct Devices {
     std::vector<Device> capture;
     std::vector<Device> playback;
+};
+
+using AudioTime = std::chrono::system_clock::time_point;
+using TimedCapture = std::function<void(AudioTime, const std::int16_t*, std::size_t)>;
+
+struct PlaybackWindow {
+    std::uint64_t id;
+    AudioTime start;
+    AudioTime latestStart;
+    AudioTime deadline;
+};
+
+struct PlaybackProgress {
+    enum class State { idle, waiting, playing, completed, failed };
+    std::uint64_t id = 0;
+    State state = State::idle;
+    AudioTime firstSample{};
 };
 
 // Create, configure and destroy the interface on the application's control thread.
@@ -69,6 +89,14 @@ public:
     // Linear amplitude of outgoing capture audio, in percent. Default is 100.
     // Can be changed while running. Out-of-range values throw std::invalid_argument.
     void setTransmitLevel(int percent);
+
+    // In-process audio for UTC-slotted modes. A handler selects scheduled
+    // playback and receives 12 kHz PCM on the audio worker with estimated ADC time.
+    // Clearing the handler cancels scheduled playback and resumes UDP playback.
+    void setTimedAudio(TimedCapture handler);
+    bool schedulePlayback(PlaybackWindow window, const std::int16_t* samples, std::size_t count);
+    PlaybackProgress playbackProgress() const;
+    void cancelScheduledPlayback();
 
     // Starts the worker and waits for initialization. Throws on startup failure.
     void start();

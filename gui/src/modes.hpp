@@ -67,6 +67,7 @@ public:
     virtual void bindSettings(QSettings&) {}
     virtual TxImage* transmitImage() { return nullptr; }
     virtual QWidget* spectrumSidePanel() { return nullptr; }
+    virtual QWidget* waterfallHost() { return nullptr; }
     virtual void setRadioState(bool ready, bool transmitting) = 0;
     virtual void setWaterfallIdActive(bool) {}
     virtual void resetReceive() = 0;
@@ -104,6 +105,7 @@ std::unique_ptr<Modem> makeKgstvInterface();
 std::unique_ptr<Modem> makeHsmodemInterface();
 bool isHsmodemMode(int mode);
 std::unique_ptr<Modem> makeWaterfallTextInterface();
+ModeSpec ft4_8Mode();
 ModeSpec rttyMode();
 ModeSpec sstvMode();
 ModeSpec kgstvMode(int modulation = 0);

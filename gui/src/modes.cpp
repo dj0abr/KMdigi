@@ -30,7 +30,7 @@ QString ModeSpec::displayName() const
 const std::vector<ModeSpec>& modes()
 {
     static const std::vector<ModeSpec> list{rttyMode(), sstvMode(), kgstvMode(), waterfallTextMode(),
-                                            pskBakeMode(), mmBakeMode()};
+                                            pskBakeMode(), mmBakeMode(), ft4_8Mode()};
     return list;
 }
 
@@ -46,6 +46,9 @@ int playbackLevelAtFullScale(const QString& id, int receiveMode)
 {
     if (id == QStringLiteral("kgstv")) {
         return isHsmodemMode(receiveMode) ? 250 : 140;
+    }
+    if (id == QStringLiteral("ft4-8")) {
+        return 100;
     }
     if (id == QStringLiteral("rtty") || id == QStringLiteral("sstv")) {
         return 55;

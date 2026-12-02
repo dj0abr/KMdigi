@@ -34,6 +34,7 @@ namespace {
 using namespace std::chrono_literals;
 using detail::AudioContext;
 using detail::AudioDevice;
+using detail::ScheduledOutput;
 using detail::Spectrum;
 using detail::UdpSocket;
 using lwkit::EventKind;
@@ -89,10 +90,13 @@ public:
 
     const char* name() const noexcept { return device_.captureName(); }
 
-    void process(const std::atomic<int>& transmitLevel, SpectrumConfiguration spectrumConfiguration)
+    void process(const std::atomic<int>& transmitLevel, SpectrumConfiguration spectrumConfiguration,
+                 const TimedCapture& timedCapture)
     {
+        if (!timedCapture) timedEpoch_ = {};
         for (int block = 0; block < 4; ++block) {
-            const auto size = device_.queue().pop(input_.data(), input_.size());
+            std::uint32_t firstFrame = 0;
+            const auto size = device_.queue().pop(input_.data(), input_.size(), &firstFrame);
             if (size == 0) {
                 return;
             }
@@ -100,28 +104,57 @@ public:
             checkLiquid(resamp_rrrf_execute_block(resampler_.get(), input_.data(), size,
                                                  converted_.data(), &produced),
                         "Resample capture audio");
+            if (timedCapture) updateTiming(firstFrame);
             for (unsigned int i = 0; i < produced; ++i) {
                 if (packetSize_ == 0) {
+                    packetTime_ = timedEpoch_ == AudioTime{} ? AudioTime{} : timedTime(timedFrames_ + i);
                     packetGain_ = static_cast<float>(transmitLevel.load(std::memory_order_relaxed)) /
                                   fullLevel;
                 }
                 const float sample = std::isfinite(converted_[i]) ? converted_[i] * packetGain_ : 0.0f;
                 const auto scaled = std::lround(std::clamp(sample, -1.0f, 1.0f) * 32768.0f);
-                const auto bits = static_cast<std::uint16_t>(std::min(scaled, 32767L));
+                const auto pcm = static_cast<std::int16_t>(std::min(scaled, 32767L));
+                const auto bits = static_cast<std::uint16_t>(pcm);
+                if (timedCapture) timedSamples_[packetSize_ / 2] = pcm;
                 packet_[packetSize_++] = static_cast<std::uint8_t>(bits);
                 packet_[packetSize_++] = static_cast<std::uint8_t>(bits >> 8);
                 if (packetSize_ == static_cast<int>(packet_.size())) {
                     socket_.send(packet_.data(), packetSize_);
+                    if (timedCapture && packetTime_ != AudioTime{}) {
+                        timedCapture(packetTime_, timedSamples_.data(), timedSamples_.size());
+                    }
                     if (spectrumOutput_) {
                         sendSpectrum(spectrumConfiguration);
                     }
                     packetSize_ = 0;
                 }
             }
+            if (timedEpoch_ != AudioTime{}) timedFrames_ += produced;
         }
     }
 
 private:
+    AudioTime timedTime(std::int64_t frame) const
+    {
+        using Ticks = std::chrono::duration<std::int64_t, std::ratio<1, wireRate>>;
+        return timedEpoch_ + std::chrono::duration_cast<AudioTime::duration>(Ticks(frame));
+    }
+
+    void updateTiming(std::uint32_t firstFrame)
+    {
+        auto estimated = device_.captureTime(firstFrame);
+        if (estimated == AudioTime{}) return;
+        const auto delay = std::chrono::duration<double>(
+            double(resamp_rrrf_get_delay(resampler_.get())) / device_.sampleRate());
+        estimated -= std::chrono::duration_cast<AudioTime::duration>(delay);
+        const auto error = estimated - timedTime(timedFrames_);
+        if (timedEpoch_ == AudioTime{} || error > 80ms || error < -80ms) {
+            timedEpoch_ = estimated;
+            timedFrames_ = 0;
+            packetTime_ = {}; // Drop a partial timed block across a discontinuity.
+        }
+    }
+
     void sendSpectrum(SpectrumConfiguration configuration)
     {
         const auto resolution = static_cast<SpectrumResolution>(configuration.resolution);
@@ -157,6 +190,10 @@ private:
     std::vector<float> converted_;
     std::array<std::uint8_t, capturePacketSamples * 2> packet_{};
     int packetSize_ = 0;
+    std::array<std::int16_t, capturePacketSamples> timedSamples_{};
+    AudioTime timedEpoch_{};
+    AudioTime packetTime_{};
+    std::int64_t timedFrames_ = 0;
     float packetGain_ = 1.0f;
     const UdpSocket* spectrumOutput_;
     std::optional<Spectrum> spectrum_;
@@ -167,9 +204,10 @@ private:
 
 class Playback {
 public:
-    Playback(AudioContext& audio, DeviceId id, int port)
+    Playback(AudioContext& audio, DeviceId id, int port, ScheduledOutput& scheduled,
+             const std::atomic<int>& gain)
         : socket_(port, true),
-          device_(audio, ma_device_type_playback, id),
+          device_(audio, ma_device_type_playback, id, &scheduled, &gain),
           ratio_(static_cast<float>(device_.sampleRate()) / wireRate),
           resampler_(createResampler(ratio_, ratio_ * (1 - driftLimit)), resamp_rrrf_destroy),
           converted_(static_cast<std::size_t>(std::ceil(input_.size() * ratio_ * (1 + driftLimit))) + 8)
@@ -181,6 +219,8 @@ public:
 
     void start() { device_.start(); }
     bool stopped() const { return device_.stopped(); }
+
+    std::uint32_t sampleRate() const { return device_.sampleRate(); }
 
     void setSession(std::uint32_t session)
     {
@@ -448,6 +488,46 @@ public:
         transmitLevel_.store(percent, std::memory_order_relaxed);
     }
 
+    void setTimedAudio(TimedCapture handler)
+    {
+        const std::lock_guard lock(timedCaptureMutex_);
+        timedCapture_ = std::move(handler);
+        scheduled_.enabled.store(bool(timedCapture_));
+        if (!timedCapture_) scheduled_.cancel();
+    }
+
+    bool schedulePlayback(PlaybackWindow window, const std::int16_t* samples, std::size_t count)
+    {
+        const auto rate = playbackRate_.load();
+        const auto now = std::chrono::system_clock::now();
+        if (!rate || !scheduled_.enabled.load() || !samples || count == 0 || count > 15 * wireRate ||
+            window.id == 0 || window.start > window.latestStart || window.latestStart >= window.deadline ||
+            now > window.latestStart || window.deadline > now + 20s) return false;
+
+        const auto ratio = static_cast<float>(rate) / wireRate;
+        Resampler resampler(createResampler(ratio, ratio), resamp_rrrf_destroy);
+        if (!resampler) return false;
+        const auto delay = resamp_rrrf_get_delay(resampler.get());
+        std::vector<float> input(count + delay);
+        std::transform(samples, samples + count, input.begin(), [](auto sample) {
+            return sample / 32768.0f;
+        });
+        std::vector<float> output(static_cast<std::size_t>(std::ceil(input.size() * double(ratio))) + 8);
+        unsigned produced = 0;
+        checkLiquid(resamp_rrrf_execute_block(resampler.get(), input.data(),
+                    static_cast<unsigned>(input.size()), output.data(), &produced),
+                    "Resample scheduled playback");
+        const auto trim = static_cast<std::size_t>(std::llround(delay * double(ratio)));
+        if (trim >= produced) return false;
+        output.resize(produced);
+        output.erase(output.begin(), output.begin() + trim);
+        output.resize(static_cast<std::size_t>(std::llround(count * double(ratio))));
+        return scheduled_.queue(window, std::move(output));
+    }
+
+    PlaybackProgress playbackProgress() const { return scheduled_.progress(); }
+    void cancelScheduledPlayback() { scheduled_.cancel(); }
+
     void start()
     {
         const std::lock_guard lock(control_);
@@ -620,13 +700,15 @@ private:
     {
         auto& audio = audioContext();
         if (playbackId_ != disabledDevice) {
-            stream.playback = std::make_unique<Playback>(audio, playbackId_, playbackPort_);
+            stream.playback = std::make_unique<Playback>(
+                audio, playbackId_, playbackPort_, scheduled_, playbackLevel_);
         }
         if (captureId_ != disabledDevice) {
             stream.capture = std::make_unique<Capture>(audio, captureId_, capturePort_, spectrum);
         }
         if (stream.playback) {
             stream.playback->start();
+            playbackRate_.store(stream.playback->sampleRate());
             const std::lock_guard lock(playbackControl_);
             stream.playback->setSession(playbackSession_);
             playbackReady_ = true;
@@ -655,6 +737,8 @@ private:
         if (stream.gain.joinable()) {
             stream.gain.join();
         }
+        playbackRate_.store(0);
+        scheduled_.cancel();
         stream.capture.reset();
         stream.playback.reset();
         {
@@ -672,7 +756,12 @@ private:
             if (stream.capture->stopped()) {
                 throw std::runtime_error("Capture device stopped");
             }
-            stream.capture->process(transmitLevel_, spectrumConfiguration_.load());
+            TimedCapture handler;
+            {
+                const std::lock_guard lock(timedCaptureMutex_);
+                handler = timedCapture_;
+            }
+            stream.capture->process(transmitLevel_, spectrumConfiguration_.load(), handler);
         }
         if (stream.playback) {
             if (stream.playback->stopped()) {
@@ -906,6 +995,10 @@ private:
     bool gainStopped_ = true;
     std::atomic<SpectrumConfiguration> spectrumConfiguration_{{0, 0, true}};
     std::atomic<int> transmitLevel_{fullLevel};
+    std::mutex timedCaptureMutex_;
+    TimedCapture timedCapture_;
+    ScheduledOutput scheduled_;
+    std::atomic<std::uint32_t> playbackRate_{0};
     std::atomic<int> playbackLevel_{fullLevel};
     std::mutex playbackControl_;
     std::condition_variable playbackChanged_;
@@ -944,6 +1037,13 @@ void AudioInterface::setPlaybackEnabled(bool enabled) { impl_->setPlaybackEnable
 void AudioInterface::finishPlayback() { impl_->finishPlayback(); }
 void AudioInterface::setPlaybackLevel(int percent) noexcept { impl_->setPlaybackLevel(percent); }
 void AudioInterface::setTransmitLevel(int percent) { impl_->setTransmitLevel(percent); }
+void AudioInterface::setTimedAudio(TimedCapture handler) { impl_->setTimedAudio(std::move(handler)); }
+bool AudioInterface::schedulePlayback(PlaybackWindow window, const std::int16_t* samples, std::size_t count)
+{
+    return impl_->schedulePlayback(window, samples, count);
+}
+PlaybackProgress AudioInterface::playbackProgress() const { return impl_->playbackProgress(); }
+void AudioInterface::cancelScheduledPlayback() { impl_->cancelScheduledPlayback(); }
 void AudioInterface::start() { impl_->start(); }
 void AudioInterface::startUdpControl() { impl_->startUdpControl(); }
 void AudioInterface::stop() noexcept { impl_->stop(); }

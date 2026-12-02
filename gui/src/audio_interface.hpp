@@ -37,6 +37,10 @@ public:
     void setSpectrum(kmaudio::SpectrumResolution resolution, bool averaging);
     void setPlaybackLevel(int percent);
     void setCaptureGain(int percent);
+    void setTimedAudio(kmaudio::TimedCapture handler);
+    bool schedulePlayback(kmaudio::PlaybackWindow window, const std::int16_t* samples, std::size_t count);
+    kmaudio::PlaybackProgress playbackProgress() const;
+    void cancelScheduledPlayback();
 
 signals:
     void failed(std::uint32_t session, const kmdigi::UiText& message);

@@ -36,6 +36,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -43,6 +44,7 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -50,7 +52,9 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QTranslator>
 #include <QUrl>
@@ -108,6 +112,9 @@ private slots:
     void modemHandover();
     void waterfallText();
     void workspace();
+    void aboutDialog();
+    void ftWorkspace();
+    void ftTransmitWithoutArming();
     void languageSelection();
     void mmBakeDatagrams();
     void preferences();
@@ -936,7 +943,7 @@ void Integration::workspace()
     auto* gain = window.findChild<QSlider*>(QStringLiteral("rxLevel"));
     QVERIFY(gain);
     QVERIFY(!gain->isEnabled());
-    QCOMPARE(selector->count(), 6);
+    QCOMPARE(selector->count(), 7);
     auto* waterfallId = window.findChild<QCheckBox*>(QStringLiteral("waterfallId"));
     QVERIFY(waterfallId && waterfallId->isEnabled() && !waterfallId->isChecked());
     QCOMPARE(rttyMode().waterfallIdLabel(0), QStringLiteral("RTTY"));
@@ -1036,6 +1043,158 @@ void Integration::workspace()
     }
 }
 
+
+void Integration::aboutDialog()
+{
+    QTemporaryDir config;
+    QVERIFY(config.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    disableAudioForLayoutTest();
+    QSettings().setValue(settings::language, QStringLiteral("en"));
+
+    MainWindow window;
+    auto* help = window.findChild<QMenu*>(QStringLiteral("helpMenu"));
+    auto* action = window.findChild<QAction*>(QStringLiteral("aboutKMdigi"));
+    QVERIFY(help && action && help->actions().contains(action));
+    QCOMPARE(help->title(), QStringLiteral("&Help"));
+    action->trigger();
+    auto* dialog = window.findChild<QDialog*>(QStringLiteral("aboutKMdigiDialog"));
+    QVERIFY(dialog && dialog->isVisible());
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("About KMdigi"));
+    auto* details = dialog->findChild<QTextBrowser*>();
+    QVERIFY(details);
+    const auto text = details->toPlainText();
+    QVERIFY(QRegularExpression(QStringLiteral(R"(^KMdigi \d+\.\d+\.\d+\b)")).match(text).hasMatch());
+    QVERIFY(text.contains(QStringLiteral("Kurt Moraw (DJ0ABR)")));
+    QVERIFY(text.contains(QStringLiteral("Licenses")));
+    QVERIFY(text.contains(QStringLiteral("GPL-3.0-only")));
+    dialog->close();
+}
+
+void Integration::ftWorkspace()
+{
+    QTemporaryDir config;
+    QVERIFY(config.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    disableAudioForLayoutTest();
+    applyDarkTheme();
+
+    MainWindow window;
+    window.show();
+    auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
+    auto* page = window.findChild<FtPage*>();
+    QVERIFY(selector && page);
+    auto* submode = page->findChild<QComboBox*>(QStringLiteral("ftSubmode"));
+    auto* table = page->findChild<QTableWidget*>(QStringLiteral("ftDecodes"));
+    auto* onlyCq = page->findChild<QCheckBox*>(QStringLiteral("ftOnlyCq"));
+    auto* cqButton = page->findChild<QPushButton*>(QStringLiteral("ftCallCq"));
+    auto* abort = page->findChild<QPushButton*>(QStringLiteral("ftAbort"));
+    auto* waterfallId = window.findChild<QCheckBox*>(QStringLiteral("waterfallId"));
+    auto* waterfall = window.findChild<QWidget*>(QStringLiteral("audioWaterfall"));
+    QVERIFY(submode && table && onlyCq && cqButton && abort && waterfallId && waterfall);
+    QVERIFY(!page->findChild<QCheckBox*>(QStringLiteral("ftArmTx")));
+    const int ftIndex = selector->findData(QStringLiteral("ft4-8"));
+    QVERIFY(ftIndex >= 0);
+    QCOMPARE(selector->itemText(ftIndex), QStringLiteral("FT4/8"));
+    selector->setCurrentIndex(ftIndex);
+    QTRY_VERIFY(page->isVisible());
+    QCOMPARE(waterfall->parentWidget()->parentWidget(), page->waterfallHost());
+    QCOMPARE(submode->currentText(), QStringLiteral("FT8"));
+    QVERIFY(!cqButton->isEnabled());
+    QVERIFY(!waterfallId->isEnabled() && !waterfallId->isVisible());
+
+    ft8::Event cq(ft8::Event::Type::Rx);
+    cq.rx = ft8::Decode{};
+    cq.rx->message = ft8::parse_message("CQ K1ABC FN42");
+    ft8::Event directed = cq;
+    directed.rx->message = ft8::parse_message("W9XYZ K1ABC -09");
+    ft8::Event freeText = cq;
+    freeText.rx->message = ft8::parse_message("TNX 73");
+    page->updateFt({{cq, directed, freeText}, {}});
+    QCOMPARE(table->rowCount(), 3);
+    QCOMPARE(table->item(0, 4)->text(), QStringLiteral("CQ K1ABC FN42"));
+    auto* callsign = page->findChild<QLineEdit*>(QStringLiteral("ftCallsign"));
+    auto* locator = page->findChild<QLineEdit*>(QStringLiteral("ftLocator"));
+    QVERIFY(callsign && locator);
+    callsign->setText(QStringLiteral("N0CALL"));
+    locator->setText(QStringLiteral("EM18"));
+    page->setRadioState(true, false);
+    QVERIFY(cqButton->isEnabled());
+    const auto hover = [table](int row) {
+        auto* viewport = table->viewport();
+        const auto pos = table->visualItemRect(table->item(row, 4)).center();
+        QMouseEvent move(QEvent::MouseMove, pos, viewport->mapTo(viewport->window(), pos),
+                         viewport->mapToGlobal(pos), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(viewport, &move);
+    };
+    hover(0);
+    QTRY_COMPARE(table->viewport()->cursor().shape(), Qt::PointingHandCursor);
+    hover(2);
+    QTRY_COMPARE(table->viewport()->cursor().shape(), Qt::ArrowCursor);
+    hover(1);
+    QTRY_COMPARE(table->viewport()->cursor().shape(), Qt::PointingHandCursor);
+    page->setRadioState(true, true);
+    QCOMPARE(table->viewport()->cursor().shape(), Qt::ArrowCursor);
+    QVERIFY(!cqButton->isEnabled() && abort->isEnabled());
+    std::optional<ft8::Command::Type> command;
+    connect(page, &FtPage::commandRequested, &window, [&](const ft8::Command& request) {
+        command = request.type;
+    });
+    abort->click();
+    QVERIFY(command == ft8::Command::Type::Abort);
+    page->setRadioState(true, false);
+    QVERIFY(cqButton->isEnabled());
+
+    onlyCq->setChecked(true);
+    QVERIFY(!table->isRowHidden(0));
+    QVERIFY(table->isRowHidden(1));
+
+    submode->setCurrentIndex(submode->findData(int(ft8::Mode::FT4)));
+    QCOMPARE(table->rowCount(), 0);
+    page->updateFt({{cq}, {}});
+    QCOMPARE(table->rowCount(), 0); // Late results from the previous decoder mode.
+    cq.mode = cq.rx->mode = ft8::Mode::FT4;
+    page->updateFt({{cq}, {}});
+    QCOMPARE(table->rowCount(), 1);
+    const auto screenshots = qEnvironmentVariable("KMDIGI_TEST_SCREENSHOTS");
+    if (!screenshots.isEmpty()) {
+        QVERIFY(window.grab().save(screenshots + QStringLiteral("/ft4-8.png")));
+    }
+
+    selector->setCurrentIndex(selector->findData(QStringLiteral("rtty")));
+    QTRY_VERIFY(!page->isVisible());
+    QVERIFY(waterfallId->isEnabled() && waterfallId->isVisible());
+    QCOMPARE(waterfall->parentWidget()->parentWidget(), window.centralWidget());
+}
+
+void Integration::ftTransmitWithoutArming()
+{
+    AudioInterface audio(nullptr);
+    FtModem modem(audio, {QStringLiteral("K1ABC"), QStringLiteral("FN42"), 1500});
+    bool armed = false;
+    auto automatic = ft8::AutoMode::Off;
+    connect(&modem, &FtModem::updated, this, [&](const FtUpdate& update) {
+        for (const auto& event : update.events) {
+            if (event.type == ft8::Event::Type::StateChanged) {
+                armed = event.armed;
+                automatic = event.automatic;
+            }
+        }
+    });
+    modem.enable({0, 0, 1, int(ft8::Mode::FT4)});
+
+    ft8::Command answer(ft8::Command::Type::SetAuto);
+    answer.automatic = ft8::AutoMode::AnswerCQ;
+    modem.command(answer);
+    QTRY_VERIFY(armed && automatic == ft8::AutoMode::AnswerCQ);
+    modem.stopTransmit();
+    QTRY_VERIFY(armed && automatic == ft8::AutoMode::Off);
+    modem.command(answer);
+    QTRY_VERIFY(armed && automatic == ft8::AutoMode::AnswerCQ);
+    modem.disable();
+}
 
 void Integration::languageSelection()
 {

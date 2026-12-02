@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_interface.hpp"
+#include "ft4_8.hpp"
 #include "language.hpp"
 #include "modes.hpp"
 
@@ -21,10 +22,13 @@ public:
                        const QString& callsign = QString(),
                        std::shared_ptr<const QTemporaryDir> imageDirectory = {}, bool announce = false);
 
+    void ftCommand(const ft8::Command& command);
+
 public slots:
     void selectMode(const QString& id, bool averaging);
     void setSpectrumAveraging(const QString& id, bool averaging);
     void setReceiveMode(const QString& id, int mode);
+    void setFtStation(const kmdigi::FtStation& station);
     void startAudio(const QString& captureKey, const QString& playbackKey);
     void listDevices();
     void applyDevices(const QString& captureKey, const QString& playbackKey);
@@ -46,6 +50,7 @@ signals:
     void receiveReset(const QString& modeId);
     void payloadReceived(const QString& modeId, const QByteArray& bytes);
     void spectrumReady(const QVector<float>& spectrum, const QVector<float>& waterfall);
+    void ftUpdated(const kmdigi::FtUpdate& update);
 
 private:
     void enumerateDevices();
@@ -69,6 +74,7 @@ private:
     std::shared_ptr<const QTemporaryDir> transmitImageDirectory_;
     const ModeSpec* selection_ = nullptr;
     QHash<QString, int> receiveModes_;
+    FtStation ftStation_;
     QString captureKey_ = defaultDeviceKey;
     QString playbackKey_ = defaultDeviceKey;
     std::uint32_t nextSession_ = 0;

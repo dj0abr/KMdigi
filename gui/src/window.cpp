@@ -27,6 +27,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTextBrowser>
 #include <QStyleFactory>
 #include <QUrl>
 #include <QUuid>
@@ -233,6 +234,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         }, Qt::QueuedConnection);
     });
 
+    auto* helpMenu = menuBar()->addMenu(QString{});
+    helpMenu->setObjectName(QStringLiteral("helpMenu"));
+    auto* aboutAction = helpMenu->addAction(QString{});
+    aboutAction->setObjectName(QStringLiteral("aboutKMdigi"));
+    connect(aboutAction, &QAction::triggered, this, &MainWindow::showAbout);
+
     auto* central = new QWidget;
     auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(9, 9, 9, 5);
@@ -274,6 +281,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     layout->addWidget(controls);
 
     waterfallPanel_->setObjectName(QStringLiteral("panel"));
+    waterfall_->setObjectName(QStringLiteral("audioWaterfall"));
     auto* waterfallLayout = new QHBoxLayout(waterfallPanel_);
     waterfallLayout->setContentsMargins(0, 0, 0, 0);
     waterfallLayout->setSpacing(0);
@@ -335,6 +343,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
                     }
                     waterfall_->setRangeProfile(activeMode_, value);
                 }
+            });
+        }
+        if (auto* ft = qobject_cast<FtPage*>(page)) {
+            connect(ft, &FtPage::stationChanged, radio_, &Radio::setFtStation, Qt::QueuedConnection);
+            connect(ft, &FtPage::commandRequested, this, [radio = radio_](const ft8::Command& command) {
+                QMetaObject::invokeMethod(radio, [radio, command] { radio->ftCommand(command); },
+                                          Qt::QueuedConnection);
+            });
+            connect(radio_, &Radio::ftUpdated, ft, [this, ft](const FtUpdate& update) {
+                if (activeMode_ == QStringLiteral("ft4-8")) ft->updateFt(update);
             });
         }
         page->bindSettings(settings_);
@@ -454,13 +472,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         emit levelRequested(percent);
     });
 
-    retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, setupMenu, languageMenu, moduleLabel,
+    retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, setupMenu, languageMenu, helpMenu,
+                                       aboutAction, moduleLabel,
                                        level, levelLabel, levelValue, rxLevel, rxLabel] {
         setLocale(QLocale());
         imageMenu->setTitle(tr("&Bild"));
         overlayAction_->setText(tr("&Textoverlay …"));
         receivedImagesAction->setText(tr("&Empfangsordner öffnen"));
         setupMenu->setTitle(tr("&Setup"));
+        helpMenu->setTitle(tr("&Hilfe"));
+        aboutAction->setText(tr("Über KMdigi …"));
         setupAction_->setText(tr("Audio-Einstellungen …"));
         averagingAction_->setText(tr("FFT-Mittelung"));
         languageMenu->setTitle(tr("&Sprache"));
@@ -529,12 +550,19 @@ void MainWindow::showMode(const QString& id, bool audioRunning, bool ready, bool
         }
         workspace_->setMaximumHeight(mode->expandWaterfall ? page->sizeHint().height() : QWIDGETSIZE_MAX);
         auto* layout = static_cast<QVBoxLayout*>(centralWidget()->layout());
+        if (auto* host = page->waterfallHost()) {
+            host->layout()->addWidget(waterfallPanel_);
+        } else if (waterfallPanel_->parentWidget() != centralWidget()) {
+            layout->addWidget(waterfallPanel_);
+        }
         layout->setStretchFactor(workspace_, mode->expandWaterfall ? 0 : 1);
-        layout->setStretchFactor(waterfallPanel_, mode->expandWaterfall ? 1 : 0);
+        if (!page->waterfallHost()) {
+            layout->setStretchFactor(waterfallPanel_, mode->expandWaterfall ? 1 : 0);
+        }
         if (auto* image = page->transmitImage()) {
             image->refreshOverlay();
         }
-        waterfall_->setProfile(hsmodem ? kgstvMode(kgstvReceiveMode_) : *mode);
+        waterfall_->setProfile(hsmodem ? kgstvMode(kgstvReceiveMode_) : *mode, page->waterfallHost());
         waterfall_->setRangeProfile(id, kgstvReceiveMode_);
         settings_.setValue(settings::mode, id);
     }
@@ -542,6 +570,7 @@ void MainWindow::showMode(const QString& id, bool audioRunning, bool ready, bool
     page->setWaterfallIdActive(waterfallIdActive);
     page->setRadioState(ready && canTransmit, transmitting);
     txControls_->setVisible(mode->supportsTransmit);
+    waterfallId_->setVisible(id != QStringLiteral("ft4-8"));
     waterfallId_->setEnabled(mode->waterfallIdLabel && !transmitting);
     if (!audioRunning) {
         waterfall_->clear();
@@ -557,6 +586,49 @@ bool MainWindow::spectrumAveraging(const ModeSpec& mode) const
 {
     return settings_.value(settings::waterfallAveraging + mode.id,
                            kmaudio::defaultSpectrumAveraging(mode.waterfall.resolution)).toBool();
+}
+
+void MainWindow::showAbout()
+{
+    auto* dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("aboutKMdigiDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->resize(520, 390);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* details = new QTextBrowser;
+    details->setOpenLinks(false);
+    connect(details, &QTextBrowser::anchorClicked, dialog, [](const QUrl& link) {
+        QDesktopServices::openUrl(link);
+    });
+    layout->addWidget(details);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    retranslateOnLanguageChange(dialog, [this, dialog, details] {
+        dialog->setWindowTitle(tr("Über KMdigi"));
+        auto html = QStringLiteral(
+            "<h2>KMdigi %1</h2><p>Qt %2 · libft8 %3</p>"
+            "<p><b>%4</b><br>Kurt Moraw (DJ0ABR)</p>"
+            "<h3>%5</h3><ul>"
+            "<li>MIT – KG-STV, Liquid DSP</li>"
+            "<li>GPL-3.0-or-later – SSTV, Wasserfalltext, HS-Modem, MM-Bake</li>"
+            "<li>GPL-3.0-only – PSK-Bake, libft8 / WSJT-X</li>"
+            "<li>Unlicense / MIT No Attribution – miniaudio</li>"
+            "<li>Qt – <a href='https://www.qt.io/development/open-source-lgpl-obligations'>GPL / LGPL</a></li>"
+            "</ul><p><a href='https://github.com/dj0abr/KMdigi'>KMdigi · GitHub</a>"
+            " · <a href='https://github.com/dj0abr/libft8/blob/main/COPYING'>libft8 GPLv3</a></p>")
+            .arg(QStringLiteral(KMDIGI_VERSION), QString::fromLatin1(qVersion()),
+                 QStringLiteral(KMDIGI_LIBFT8_VERSION), tr("Autor"), tr("Lizenzen"));
+        const QDir licenses(QCoreApplication::applicationDirPath() + QStringLiteral("/../licenses"));
+        if (licenses.exists()) {
+            html += QStringLiteral("<p><a href='%1'>%2</a></p>")
+                .arg(QUrl::fromLocalFile(licenses.absolutePath()).toString().toHtmlEscaped(),
+                     tr("Mitgelieferte Lizenztexte öffnen"));
+        }
+        details->setHtml(html);
+    });
+    dialog->open();
 }
 
 void MainWindow::updateOverlayAction()

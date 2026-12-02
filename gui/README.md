@@ -1,6 +1,6 @@
 # KMdigi
 
-KMdigi ist die gemeinsame Qt-Oberfläche für die Amateurfunkmodule KMrtty, KMsstv, KMkgstv, KMhsmodem, KMwaterfalltext, KMpskbake und KMmmbake. Die Betriebsart lässt sich bei offenem Audiogerät wechseln. KMdigi startet das Audio mit den gespeicherten Geräten automatisch. Über **Setup → Audio-Einstellungen** lassen sich Eingang und Ausgang wechseln oder nach einem Audiostartfehler erneut öffnen. RTTY erzeugt erst nach **Senden beginnen** Sendetöne und verarbeitet dann die Eingaben im Sendefeld. Bei SSTV ein Bild öffnen oder ablegen, das Format wählen und **Senden** drücken. Qt lädt die Vorschau und passt sie proportional an die verfügbare Fläche an. Die Vorschau ist auch verfügbar, wenn sich kein Audiogerät öffnen lässt. Beim Senden lädt libKMsstv die ausgewählte Datei und bereitet sie für die Übertragung vor. Das Ende eines SSTV-Empfangs zeigt das GUI anhand der Endemeldung des Modems an.
+KMdigi ist die gemeinsame Qt-Oberfläche für die Amateurfunkmodule KMrtty, KMsstv, KMkgstv, KMhsmodem, KMwaterfalltext, KMpskbake, KMmmbake und libft8. Die Betriebsart lässt sich bei offenem Audiogerät wechseln. KMdigi startet das Audio mit den gespeicherten Geräten automatisch. Über **Setup → Audio-Einstellungen** lassen sich Eingang und Ausgang wechseln oder nach einem Audiostartfehler erneut öffnen. RTTY erzeugt erst nach **Senden beginnen** Sendetöne und verarbeitet dann die Eingaben im Sendefeld. Bei SSTV ein Bild öffnen oder ablegen, das Format wählen und **Senden** drücken. Qt lädt die Vorschau und passt sie proportional an die verfügbare Fläche an. Die Vorschau ist auch verfügbar, wenn sich kein Audiogerät öffnen lässt. Beim Senden lädt libKMsstv die ausgewählte Datei und bereitet sie für die Übertragung vor. Das Ende eines SSTV-Empfangs zeigt das GUI anhand der Endemeldung des Modems an.
 
 Unter **Setup → Sprache** lässt sich zwischen **Deutsch** und **English** wählen. Die Oberfläche wechselt sofort die Sprache. KMdigi speichert die Auswahl für weitere Starts.
 
@@ -94,7 +94,7 @@ Die sendenden Module senden Start-, Ende- und Abbruchmarkierungen direkt aus dem
 
 ## Linux
 
-Die Qt-6-Werkzeuge sind auf Debian, Ubuntu und Linux Mint über `qt6-base-dev`, `qt6-l10n-tools` und `qt6-translations-l10n` verfügbar. Alternativ unterstützt das Projekt Qt 5.15 mit `qtbase5-dev`, `qttools5-dev-tools` und `qttranslations5-l10n`. Außerdem werden ein C++17-Compiler, CMake ab 3.20, Ninja und die
+Die Qt-6-Werkzeuge sind auf Debian, Ubuntu und Linux Mint über `qt6-base-dev`, `qt6-l10n-tools` und `qt6-translations-l10n` verfügbar. Alternativ unterstützt das Projekt Qt 5.15 mit `qtbase5-dev`, `qttools5-dev-tools` und `qttranslations5-l10n`. Außerdem werden ein C++20-Compiler, CMake ab 3.20, Ninja und die
 JPEG-Entwicklungsbibliothek (`libjpeg-dev`) benötigt. Für den RX-Systempegel beim Kompilieren von libKMaudio zusätzlich `pkg-config` und `libpulse-dev` installieren. Für den Bau von KMmmbake werden `zlib1g-dev` und `libxml2-dev` benötigt. Bei einem Bibliotheksbuild aus den Modulquellen wird auch Git benötigt.
 
 ```sh
@@ -102,7 +102,21 @@ JPEG-Entwicklungsbibliothek (`libjpeg-dev`) benötigt. Für den RX-Systempegel b
 ./dist/linux/bin/KMdigi
 ```
 
-Das Skript baut und testet die Anwendung. Es verwendet bevorzugt die CMake-Pakete in `../audio/dist/linux`, `../rtty/dist/linux`, `../sstv/dist/linux`, `../kgstv/dist/linux`, `../hsmodem/dist/linux`, `../wftext/dist/linux`, `../pskbake/dist/linux` und `../mmbake/dist/linux`. KMdigi benötigt KMaudio ab 1.6, KMrtty ab 1.2, KMsstv ab 1.3, KMkgstv ab 1.4, KMhsmodem ab 1.4, KMmmbake ab 1.1 sowie KMwaterfalltext und KMpskbake ab 1.0. Fehlende oder zu alte Pakete baut das Skript aus den Nachbarquellen in das eigene Buildverzeichnis. Über `KMAUDIO_PREFIX`, `KMRTTY_PREFIX`, `KMSSTV_PREFIX`, `KMKGSTV_PREFIX`, `KMHSMODEM_PREFIX`, `KMWATERFALLTEXT_PREFIX`, `KMPSKBAKE_PREFIX` und `KMMMBAKE_PREFIX` lassen sich stattdessen eigene Installationen auswählen. `KMDIGI_MODULE_SOURCE_DIR` verweist optional auf ein anderes Elternverzeichnis mit `audio`, `rtty`, `sstv`, `kgstv`, `hsmodem`, `wftext`, `pskbake` und `mmbake`. `KMDIGI_BUILD_DIR` und `KMDIGI_INSTALL_DIR` überschreiben die Ausgabeorte. Für einen Bibliotheksbuild aus den Quellen lädt CMake die Drittanbieterabhängigkeiten beim ersten Mal per Git oder als Quellarchiv.
+Das Skript baut und testet die Anwendung. Es verwendet bevorzugt die CMake-Pakete in `../audio/dist/linux`, `../rtty/dist/linux`, `../sstv/dist/linux`, `../kgstv/dist/linux`, `../hsmodem/dist/linux`, `../wftext/dist/linux`, `../pskbake/dist/linux` und `../mmbake/dist/linux`. KMdigi benötigt KMaudio ab 1.7, KMrtty ab 1.2, KMsstv ab 1.3, KMkgstv ab 1.4, KMhsmodem ab 1.4, KMmmbake ab 1.1 sowie KMwaterfalltext und KMpskbake ab 1.0. Fehlende oder zu alte Pakete baut das Skript aus den Nachbarquellen in das eigene Buildverzeichnis. Über `KMAUDIO_PREFIX`, `KMRTTY_PREFIX`, `KMSSTV_PREFIX`, `KMKGSTV_PREFIX`, `KMHSMODEM_PREFIX`, `KMWATERFALLTEXT_PREFIX`, `KMPSKBAKE_PREFIX` und `KMMMBAKE_PREFIX` lassen sich stattdessen eigene Installationen auswählen. `KMDIGI_MODULE_SOURCE_DIR` verweist optional auf ein anderes Elternverzeichnis mit `audio`, `rtty`, `sstv`, `kgstv`, `hsmodem`, `wftext`, `pskbake` und `mmbake`. `KMDIGI_BUILD_DIR` und `KMDIGI_INSTALL_DIR` überschreiben die Ausgabeorte. Für einen Bibliotheksbuild aus den Quellen lädt CMake die Drittanbieterabhängigkeiten beim ersten Mal per Git oder als Quellarchiv.
+
+libft8 benötigt GNU Fortran, FFTW, Boost, curl und nlohmann-json. Unter Debian
+oder Ubuntu kommen dafür die Pakete `gfortran`, `libfftw3-dev`,
+`libboost-dev`, `libcurl4-openssl-dev`, `nlohmann-json3-dev` und
+`pkg-config` hinzu. Das Buildskript baut libft8 aus einem benachbarten
+Checkout oder aus dem Verzeichnis in `LIBFT8_SOURCE_DIR`.
+
+```sh
+LIBFT8_SOURCE_DIR=/pfad/zu/libft8 bash scripts/build.sh
+```
+
+Alternativ verweist `LIBFT8_PREFIX` auf die Installation von libft8 0.3.2
+oder neuer mit Windows-Port. Bei direktem CMake-Aufruf heißt der
+entsprechende Suchpfad `libft8_ROOT`.
 
 ## Windows x64 mit MSYS2 UCRT64
 
@@ -112,16 +126,35 @@ In der **UCRT64-Shell** die Werkzeuge des UCRT64-Kits installieren und aus dem K
 pacman -S --needed git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
     mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-qt6-base \
     mingw-w64-ucrt-x86_64-qt6-tools mingw-w64-ucrt-x86_64-qt6-translations \
-    mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libxml2
-bash scripts/build.sh
+    mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libxml2 \
+    mingw-w64-ucrt-x86_64-{gcc-fortran,fftw,boost,curl,nlohmann-json,pkgconf}
+LIBFT8_SOURCE_DIR=/c/Quellen/libft8 bash scripts/build.sh
 ./dist/windows/bin/KMdigi.exe
 ```
 
-Die Module verwenden beim Bau den gemeinsamen Protokollheader aus `../common/include`. Die Modul-DLLs werden neben `KMdigi.exe` installiert. Qt, der Qt-Plattformtreiber und die Compilerlaufzeit kommen aus demselben MSYS2-UCRT64-Kit. Für den Start außerhalb der Shell muss dessen `ucrt64/bin` im Windows-`PATH` stehen oder die Laufzeitausstattung muss mit der Anwendung verteilt werden. Vorhandene Modulpakete unter `../audio/dist/windows`, `../rtty/dist/windows`, `../sstv/dist/windows`, `../kgstv/dist/windows`, `../hsmodem/dist/windows`, `../wftext/dist/windows`, `../pskbake/dist/windows` und `../mmbake/dist/windows` müssen mit derselben UCRT64-Toolchain gebaut sein.
+Die Module verwenden beim Bau den gemeinsamen Protokollheader aus `../common/include`. Die Modul-DLLs einschließlich libft8 werden neben `KMdigi.exe` installiert. Qt, der Qt-Plattformtreiber und die Compilerlaufzeit kommen aus demselben MSYS2-UCRT64-Kit. Für den Start außerhalb der Shell muss dessen `ucrt64/bin` im Windows-`PATH` stehen oder die Laufzeitausstattung muss mit der Anwendung verteilt werden. Vorhandene Modulpakete unter `../audio/dist/windows`, `../rtty/dist/windows`, `../sstv/dist/windows`, `../kgstv/dist/windows`, `../hsmodem/dist/windows`, `../wftext/dist/windows`, `../pskbake/dist/windows` und `../mmbake/dist/windows` müssen mit derselben UCRT64-Toolchain gebaut sein.
 
 ## Tests
 
 `ctest --test-dir build/linux --output-on-failure` prüft ohne Soundkarte die UDP-Steuerung von Audio, RTTY, SSTV und KG-STV, RTTY-Text und SSTV-Bildzeilen im direkten UDP-Rundlauf, HSmodem-Bilder in beiden Modulationen mit der KG-STV-Oberfläche und JPEG-Vorschau bei einem fehlenden Funkblock, den exklusiven Portwechsel, Statusereignisse, TX-Abbruchmarkierungen, Wasserfalltext mit Rasterdauer und Pegel, SSTV-Ladefehler, Vorschau, Empfangs-Endemeldung und den Wechsel der Qt-Arbeitsfläche. Für die MM-Bake prüft der Test zusätzlich die drei Textbereiche, das Zusammensetzen von Bulletin-Teilen und den Ablauf der Konstellationsanzeige bei ausbleibenden Daten. Die FFT und das Spektrumformat werden im KMaudio-Projekt separat getestet. Das Testprogramm kann zusätzlich reale oder virtuelle Audiogeräte prüfen. Dazu vor CTest die Gerätenamen aus dem Setup in `KMDIGI_TEST_CAPTURE` und `KMDIGI_TEST_PLAYBACK` setzen. Dieser Test startet die Audiogeräte und prüft Spektrum-Empfang per UDP, den Moduswechsel sowie die Wiederherstellung nach einer fehlgeschlagenen Gerätewahl.
+
+## FT4/8
+
+Wähle **FT4/8** in der Hauptleiste und **FT4** oder **FT8** oben auf der
+Seite. Die Uhr und der Fortschrittsbalken zeigen den laufenden UTC-Slot.
+**Nur CQ** filtert die Empfangstabelle. Im unteren Protokoll stehen eigene
+Aussendungen und empfangene Nachrichten mit dem eigenen Rufzeichen.
+
+Für TX Rufzeichen und Locator eintragen und ein Wiedergabegerät auswählen.
+**CQ rufen** startet im gewählten oder automatisch gefundenen Slot.
+Ein Doppelklick auf eine empfangene Station ruft sie an. Im Auto-Modus
+kann libft8 auf CQ und Direktanrufe antworten oder selbst wiederholt CQ
+rufen. **Abbrechen** stoppt die Wiedergabe und schaltet den Auto-Modus aus.
+Die PTT wird wie bei den anderen Betriebsarten am Funkgerät oder
+extern bedient. Für FT4/FT8 muss die Rechneruhr mit UTC synchronisiert sein.
+
+**TX-Audio (Hz)** ist die Tonfrequenz im Audiopassband. Abgeschlossene
+QSOs werden im ADIF-Logbuch im KMdigi-Benutzerdatenordner gespeichert.
 
 ## Weitere Module
 

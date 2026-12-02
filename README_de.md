@@ -17,6 +17,7 @@ Zum Einstieg reicht Empfangsaudio. Die **PSK-Bake** liefert Bakentext, die **Mul
 | Betriebsart | Modus | Funktion |
 | --- | --- | --- |
 | RTTY | 45,45 Bd | standard Amateurfunk RTTY  |
+| FT4/8 | FT4, FT8 | Schwachsignalbetrieb mit UTC-Slots und automatischer QSO-Abfolge |
 | SSTV | | Bilder analog übertragen |
 |      | Martin-1 | |
 |      | Martin-2 | |

@@ -83,7 +83,7 @@ std::uint32_t SampleQueue::size() const noexcept
     return write_.load(std::memory_order_acquire) - read_.load(std::memory_order_acquire);
 }
 
-void SampleQueue::push(const float* source, std::uint32_t count) noexcept
+std::uint32_t SampleQueue::push(const float* source, std::uint32_t count) noexcept
 {
     const auto write = write_.load(std::memory_order_relaxed);
     const auto read = read_.load(std::memory_order_acquire);
@@ -93,12 +93,19 @@ void SampleQueue::push(const float* source, std::uint32_t count) noexcept
     std::copy_n(source, first, samples_.data() + offset);
     std::copy_n(source + first, count - first, samples_.data());
     write_.store(write + count, std::memory_order_release);
+    return write + count;
 }
 
-std::uint32_t SampleQueue::pop(float* destination, std::uint32_t count) noexcept
+void SampleQueue::discard() noexcept
+{
+    read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
+}
+
+std::uint32_t SampleQueue::pop(float* destination, std::uint32_t count, std::uint32_t* firstFrame) noexcept
 {
     const auto read = read_.load(std::memory_order_relaxed);
     const auto write = write_.load(std::memory_order_acquire);
+    if (firstFrame) *firstFrame = read;
     count = std::min(count, write - read);
     const auto offset = read & mask_;
     const auto first = std::min(count, mask_ + 1 - offset);
@@ -108,7 +115,9 @@ std::uint32_t SampleQueue::pop(float* destination, std::uint32_t count) noexcept
     return count;
 }
 
-AudioDevice::AudioDevice(AudioContext& context, ma_device_type direction, DeviceId id)
+AudioDevice::AudioDevice(AudioContext& context, ma_device_type direction, DeviceId id,
+                         ScheduledOutput* scheduled, const std::atomic<int>* gain)
+    : scheduled_(scheduled), gain_(gain)
 {
     auto config = ma_device_config_init(direction);
     const auto configure = [&](auto& params) {
@@ -161,7 +170,7 @@ void AudioDevice::transfer(ma_device* device, void* output, const void* input,
 {
     auto& self = *static_cast<AudioDevice*>(device->pUserData);
     if (input) {
-        self.queue_.push(static_cast<const float*>(input), count);
+        self.capture(static_cast<const float*>(input), count);
     }
     if (output) {
         self.play(static_cast<float*>(output), count);
@@ -176,8 +185,47 @@ void AudioDevice::notify(const ma_device_notification* event) noexcept
     }
 }
 
+void AudioDevice::capture(const float* input, ma_uint32 count) noexcept
+{
+    const auto now = std::chrono::system_clock::now();
+    captureVersion_.fetch_add(1, std::memory_order_acq_rel);
+    const auto previous = capturedFrames_.load(std::memory_order_relaxed);
+    const auto next = queue_.push(input, count);
+    const auto accepted = next - previous;
+    const auto end = now - framesToTime(count - accepted, sampleRate());
+    capturedFrames_.store(next, std::memory_order_relaxed);
+    captureNanos_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            end.time_since_epoch()).count(), std::memory_order_relaxed);
+    captureVersion_.fetch_add(1, std::memory_order_release);
+}
+
+AudioTime AudioDevice::captureTime(std::uint32_t frame) const noexcept
+{
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const auto version = captureVersion_.load(std::memory_order_acquire);
+        if (version & 1) continue;
+        const auto end = capturedFrames_.load(std::memory_order_relaxed);
+        const auto nanos = captureNanos_.load(std::memory_order_relaxed);
+        if (nanos != 0 && version == captureVersion_.load(std::memory_order_acquire)) {
+            const auto time = AudioTime(std::chrono::duration_cast<AudioTime::duration>(
+                std::chrono::nanoseconds(nanos)));
+            return time + framesToTime(static_cast<std::int32_t>(frame - end), sampleRate());
+        }
+    }
+    return {};
+}
+
 void AudioDevice::play(float* output, ma_uint32 count) noexcept
 {
+    if (scheduled_ && scheduled_->enabled.load(std::memory_order_relaxed)) {
+        queue_.discard();
+        primed_ = false;
+        // The callback fills the next device period. Backend latency is an estimate.
+        const auto first = std::chrono::system_clock::now() +
+            framesToTime(device_.playback.internalPeriodSizeInFrames, sampleRate());
+        scheduled_->render(output, count, sampleRate(), first, gain_->load(std::memory_order_relaxed));
+        return;
+    }
     if (!primed_) {
         primed_ = queue_.size() >= std::max(prefill_, count);
     }

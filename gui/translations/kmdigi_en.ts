@@ -255,6 +255,30 @@
     <context>
         <name>kmdigi::MainWindow</name>
         <message>
+            <source>&amp;Hilfe</source>
+            <translation>&amp;Help</translation>
+        </message>
+        <message>
+            <source>Über KMdigi …</source>
+            <translation>About KMdigi …</translation>
+        </message>
+        <message>
+            <source>Über KMdigi</source>
+            <translation>About KMdigi</translation>
+        </message>
+        <message>
+            <source>Autor</source>
+            <translation>Author</translation>
+        </message>
+        <message>
+            <source>Lizenzen</source>
+            <translation>Licenses</translation>
+        </message>
+        <message>
+            <source>Mitgelieferte Lizenztexte öffnen</source>
+            <translation>Open bundled license texts</translation>
+        </message>
+        <message>
             <source>&amp;Bild</source>
             <translation>&amp;Image</translation>
         </message>
@@ -969,6 +993,120 @@ Tune the beacon center to the 1500 Hz marker.</translation>
         <message>
             <source>ZIP-Prüfsumme ist falsch</source>
             <translation>Incorrect ZIP checksum</translation>
+        </message>
+    </context>
+    <context>
+        <name>kmdigi::FtModem</name>
+        <message>
+            <source>FT4/8: Rufzeichen und Locator prüfen.</source>
+            <translation>FT4/8: Check the callsign and grid locator.</translation>
+        </message>
+        <message>
+            <source>FT4/8: Befehl konnte nicht übernommen werden.</source>
+            <translation>FT4/8: Could not queue the command.</translation>
+        </message>
+        <message>
+            <source>FT4/8: Freitext konnte nicht übernommen werden.</source>
+            <translation>FT4/8: Could not queue the free text.</translation>
+        </message>
+        <message>
+            <source>Das UTC-Sendefenster wurde verpasst.</source>
+            <translation>The UTC transmit window was missed.</translation>
+        </message>
+        <message>
+            <source>FT4/8-Audio konnte nicht rechtzeitig eingeplant werden.</source>
+            <translation>Could not schedule FT4/8 audio in time.</translation>
+        </message>
+    </context>
+    <context>
+        <name>kmdigi::FtPage</name>
+        <message>
+            <source>Nur CQ</source>
+            <translation>CQ only</translation>
+        </message>
+        <message>
+            <source>Betriebsart</source>
+            <translation>Mode</translation>
+        </message>
+        <message>
+            <source>UTC-Zeitschlitz</source>
+            <translation>UTC slot</translation>
+        </message>
+        <message>
+            <source>Nachricht</source>
+            <translation>Message</translation>
+        </message>
+        <message>
+            <source>Doppelklick auf eine anklickbare Station startet einen Anruf.</source>
+            <translation>Double-click a callable station to start a call.</translation>
+        </message>
+        <message>
+            <source>Eigene Nachrichten</source>
+            <translation>My messages</translation>
+        </message>
+        <message>
+            <source>Eigenes Rufzeichen</source>
+            <translation>My callsign</translation>
+        </message>
+        <message>
+            <source>QTH-Locator</source>
+            <translation>Grid locator</translation>
+        </message>
+        <message>
+            <source>TX-Audio (Hz)</source>
+            <translation>TX audio (Hz)</translation>
+        </message>
+        <message>
+            <source>Auto-Modus</source>
+            <translation>Auto mode</translation>
+        </message>
+        <message>
+            <source>Aus</source>
+            <translation>Off</translation>
+        </message>
+        <message>
+            <source>CQ und Direktanrufe beantworten</source>
+            <translation>Answer CQ and direct calls</translation>
+        </message>
+        <message>
+            <source>CQ wiederholen</source>
+            <translation>Repeat CQ</translation>
+        </message>
+        <message>
+            <source>CQ-Slot</source>
+            <translation>CQ slot</translation>
+        </message>
+        <message>
+            <source>Automatisch</source>
+            <translation>Automatic</translation>
+        </message>
+        <message>
+            <source>Gerade</source>
+            <translation>Even</translation>
+        </message>
+        <message>
+            <source>Ungerade</source>
+            <translation>Odd</translation>
+        </message>
+        <message>
+            <source>CQ rufen</source>
+            <translation>Call CQ</translation>
+        </message>
+        <message>
+            <source>Abbrechen</source>
+            <translation>Abort</translation>
+        </message>
+        <message>
+            <source>Freitext</source>
+            <translation>Free text</translation>
+        </message>
+        <message>
+            <source>Einmal senden</source>
+            <translation>Send once</translation>
+        </message>
+        <message>
+            <source>Nächster TX-Slot: %1 UTC</source>
+            <translation>Next TX slot: %1 UTC</translation>
         </message>
     </context>
 </TS>

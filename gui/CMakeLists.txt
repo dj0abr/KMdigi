@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KMdigi VERSION 0.1.0 LANGUAGES CXX)
+project(KMdigi VERSION 0.2.0 LANGUAGES CXX)
 
 include(CTest)
 include(GNUInstallDirs)
@@ -11,7 +11,7 @@ else()
     find_package(Qt6 REQUIRED COMPONENTS Widgets Network Concurrent)
 endif()
 find_package(JPEG REQUIRED)
-find_package(KMaudio 1.6 CONFIG REQUIRED)
+find_package(KMaudio 1.7 CONFIG REQUIRED)
 find_package(KMrtty 1.2 CONFIG REQUIRED)
 find_package(KMsstv 1.3 CONFIG REQUIRED)
 find_package(KMkgstv 1.4 CONFIG REQUIRED)
@@ -19,6 +19,7 @@ find_package(KMhsmodem 1.4 CONFIG REQUIRED)
 find_package(KMwaterfalltext 1 CONFIG REQUIRED)
 find_package(KMpskbake 1 CONFIG REQUIRED)
 find_package(KMmmbake 1.1 CONFIG REQUIRED)
+find_package(libft8 0.3.2 CONFIG REQUIRED)
 
 # Use the Qt installation's standard German dialog translations.
 get_target_property(qmake Qt${QT_VERSION_MAJOR}::qmake IMPORTED_LOCATION)
@@ -43,17 +44,20 @@ qt_add_resources(translation_resources "${CMAKE_CURRENT_BINARY_DIR}/kmdigi_trans
 add_library(kmdigi_ui STATIC
     src/language.cpp ${translation_resources}
     src/window.cpp src/settings.cpp src/radio.cpp src/waterfall.cpp src/constellation_plot.cpp
-    src/audio_interface.cpp src/udp_rxtx.cpp
+    src/audio_interface.cpp src/udp_rxtx.cpp src/ft4_8.cpp src/ft4_8_interface.cpp
     src/modes.cpp src/udp_modem.cpp src/image_view.cpp src/overlay_editor.cpp
     src/rtty.cpp src/rtty_interface.cpp src/sstv.cpp src/sstv_interface.cpp
     src/kgstv.cpp src/kgstv_interface.cpp src/hsmodem_interface.cpp src/hsmodem_jpeg.cpp
     src/waterfall_text.cpp src/waterfall_text_interface.cpp src/pskbake.cpp src/mmbake.cpp
 )
-target_compile_features(kmdigi_ui PUBLIC cxx_std_17)
+target_compile_features(kmdigi_ui PUBLIC cxx_std_20)
+target_compile_definitions(kmdigi_ui PRIVATE
+    KMDIGI_VERSION="${PROJECT_VERSION}" KMDIGI_LIBFT8_VERSION="${libft8_VERSION}")
 set_target_properties(kmdigi_ui PROPERTIES AUTOMOC ON CXX_EXTENSIONS OFF)
 target_include_directories(kmdigi_ui PUBLIC src)
 set(module_libraries KMaudio::KMaudio KMrtty::KMrtty KMsstv::KMsstv KMkgstv::KMkgstv
-    KMhsmodem::KMhsmodem KMwaterfalltext::KMwaterfalltext KMpskbake::KMpskbake KMmmbake::KMmmbake)
+    KMhsmodem::KMhsmodem KMwaterfalltext::KMwaterfalltext KMpskbake::KMpskbake KMmmbake::KMmmbake
+    libft8::libft8)
 target_link_libraries(kmdigi_ui PUBLIC Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network ${module_libraries}
     PRIVATE Qt${QT_VERSION_MAJOR}::Concurrent JPEG::JPEG)

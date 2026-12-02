@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KMaudio VERSION 1.6.0 LANGUAGES C CXX)
+project(KMaudio VERSION 1.7.0 LANGUAGES C CXX)
 
 find_path(LWKIT_PROTOCOL_INCLUDE_DIR lwkit/ModuleEvent.hpp
     HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../common/include" REQUIRED)
@@ -56,6 +56,7 @@ find_package(Threads REQUIRED)
 add_library(KMaudio SHARED
     src/KMaudio.cpp
     src/audio_device.cpp
+    src/scheduled_output.cpp
     src/spectrum.cpp
     src/spectrum_datagram.cpp
     src/udp.cpp
@@ -128,6 +129,13 @@ if(BUILD_TESTING)
     target_include_directories(kmaudio-spectrum-test PRIVATE
         src include "${CMAKE_CURRENT_BINARY_DIR}/include")
     add_test(NAME kmaudio.spectrum COMMAND kmaudio-spectrum-test)
+    add_executable(kmaudio-timing-test tests/scheduled_output.cpp src/scheduled_output.cpp)
+    target_compile_features(kmaudio-timing-test PRIVATE cxx_std_17)
+    target_compile_definitions(kmaudio-timing-test PRIVATE KMAUDIO_STATIC_DEFINE)
+    target_include_directories(kmaudio-timing-test PRIVATE
+        src include "${CMAKE_CURRENT_BINARY_DIR}/include")
+    target_link_libraries(kmaudio-timing-test PRIVATE Threads::Threads)
+    add_test(NAME kmaudio.timing COMMAND kmaudio-timing-test)
 endif()
 
 install(TARGETS KMaudio KMaudioProtocol EXPORT KMaudioTargets

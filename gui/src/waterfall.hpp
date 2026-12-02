@@ -17,7 +17,7 @@ class Waterfall final : public QWidget {
 public:
     explicit Waterfall(QSettings& config, QWidget* parent = nullptr);
 
-    void setProfile(const ModeSpec& mode);
+    void setProfile(const ModeSpec& mode, bool compact = false);
     void setRangeProfile(const QString& id, int receiveMode);
     void addFrame(const QVector<float>& spectrum, const QVector<float>& waterfall);
     void clear();
@@ -28,6 +28,7 @@ private:
     QSettings& config_;
     QString rangeKey_;
     WaterfallPlot* plot_;
+    QWidget* rangeControls_;
     QSlider* low_;
     QSlider* high_;
     QLabel* lowValue_;

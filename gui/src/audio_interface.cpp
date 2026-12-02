@@ -241,6 +241,26 @@ void AudioInterface::setCaptureGain(int percent)
     }
 }
 
+void AudioInterface::setTimedAudio(kmaudio::TimedCapture handler)
+{
+    if (worker_) worker_->setTimedAudio(std::move(handler));
+}
+
+bool AudioInterface::schedulePlayback(kmaudio::PlaybackWindow window, const std::int16_t* samples, std::size_t count)
+{
+    return worker_ && worker_->schedulePlayback(window, samples, count);
+}
+
+kmaudio::PlaybackProgress AudioInterface::playbackProgress() const
+{
+    return worker_ ? worker_->playbackProgress() : kmaudio::PlaybackProgress{};
+}
+
+void AudioInterface::cancelScheduledPlayback()
+{
+    if (worker_) worker_->cancelScheduledPlayback();
+}
+
 void AudioInterface::readEvent(const QByteArray& packet)
 {
     lwkit::ModuleEvent event{};

@@ -35,6 +35,7 @@ private:
     void showMode(const QString& id, bool audioRunning, bool ready, bool canTransmit,
                   bool transmitting, bool waterfallIdActive = false);
     void updateOverlayAction();
+    void showAbout();
     bool spectrumAveraging(const ModeSpec& mode) const;
 
     QSettings settings_;
