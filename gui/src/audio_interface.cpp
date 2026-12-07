@@ -189,9 +189,9 @@ void AudioInterface::updateSpectrum(const QByteArray& reply, kmaudio::SpectrumRe
 
 void AudioInterface::start(const QString& capture, const QString& playback, quint16 pcmOut, quint16 pcmIn,
                            std::uint32_t session, std::uint32_t modemSession,
-                           kmaudio::SpectrumResolution resolution, bool averaging)
+                           kmaudio::SpectrumResolution resolution, bool averaging, bool replay)
 {
-    const auto reply = request("START " + deviceArguments(capture, playback) + ' ' +
+    const auto reply = request((replay ? "START_FILE " : "START ") + deviceArguments(capture, playback) + ' ' +
                                QByteArray::number(pcmOut) + ' ' + QByteArray::number(pcmIn) + ' ' +
                                QByteArray::number(session) + ' ' + QByteArray::number(modemSession) + ' ' +
                                QByteArray::number(int(resolution)) + ' ' + QByteArray::number(playbackLevel_) +
@@ -241,6 +241,29 @@ void AudioInterface::setCaptureGain(int percent)
     }
 }
 
+void AudioInterface::startRecording(const QString& file)
+{
+    openWorker();
+    worker_->startRecording(std::filesystem::path(file.toStdU16String()));
+}
+
+void AudioInterface::stopRecording()
+{
+    if (worker_) {
+        worker_->stopRecording();
+    }
+}
+
+void AudioInterface::prepareReplay(const QString& file)
+{
+    if (!file.isEmpty()) {
+        openWorker();
+    }
+    if (worker_) {
+        worker_->prepareReplay(std::filesystem::path(file.toStdU16String()));
+    }
+}
+
 void AudioInterface::setTimedAudio(kmaudio::TimedCapture handler)
 {
     if (worker_) worker_->setTimedAudio(std::move(handler));
@@ -274,6 +297,10 @@ void AudioInterface::readEvent(const QByteArray& packet)
         emit captureGainChanged(static_cast<int>(event.value), text);
     } else if (event.kind == lwkit::EventKind::captureGainError) {
         emit captureGainChanged(-1, text);
+    } else if (event.kind == lwkit::EventKind::recordingFailed) {
+        emit recordingFailed(text);
+    } else if (event.kind == lwkit::EventKind::replayFinished) {
+        emit replayFinished(text);
     }
 }
 

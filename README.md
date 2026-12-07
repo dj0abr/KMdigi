@@ -71,6 +71,14 @@ Route the SDR's upper-sideband (USB) audio to KMdigi through a virtual audio dev
 
 ![KMdigi audio settings with capture and playback devices](docs/screenshots/audio-einstellungen.png)
 
+### Record receiver audio to test a decoder
+
+1. Before the satellite pass, choose **Audio → Record WAV …** and name the file. After the pass, choose **Stop Recording**.
+2. Select the module you want to test, then choose **Audio → Open WAV as RX Source …** and select the recording. The decoder and waterfall receive the audio in real time. Transmission is disabled while WAV is the active source.
+3. The results stay visible when the file ends. Open the file again to repeat the test, or choose **Return to Live Reception** to switch back to your audio device.
+
+KMdigi records **12 kHz mono 16-bit PCM WAV** files. You can play files in this format with your audio devices disabled.
+
 ## Operating modes
 
 Use the [narrowband band plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/) to choose your operating frequency.

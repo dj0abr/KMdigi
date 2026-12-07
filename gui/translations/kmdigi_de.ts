@@ -5,6 +5,46 @@
         <name>ModuleMessages</name>
         <!--Source strings received from lwkit modules at runtime.-->
         <message>
+            <source>Could not open WAV recording</source>
+            <translation>WAV-Aufnahmedatei konnte nicht geöffnet werden</translation>
+        </message>
+        <message>
+            <source>Could not write WAV recording</source>
+            <translation>WAV-Aufnahme konnte nicht geschrieben werden</translation>
+        </message>
+        <message>
+            <source>WAV recording exceeds the RIFF size limit</source>
+            <translation>WAV-Aufnahme überschreitet die maximale RIFF-Dateigröße</translation>
+        </message>
+        <message>
+            <source>Invalid WAV recording block</source>
+            <translation>Ungültiger PCM-Datenblock in der WAV-Aufnahme</translation>
+        </message>
+        <message>
+            <source>Could not open WAV file</source>
+            <translation>WAV-Datei konnte nicht geöffnet werden</translation>
+        </message>
+        <message>
+            <source>Invalid or incomplete WAV file</source>
+            <translation>Ungültige oder unvollständige WAV-Datei</translation>
+        </message>
+        <message>
+            <source>WAV file must contain 12000 Hz mono 16-bit PCM</source>
+            <translation>WAV-Datei muss 12 kHz, Mono und 16-Bit-PCM verwenden</translation>
+        </message>
+        <message>
+            <source>Recording requires an active capture device and no current recording</source>
+            <translation>Für eine neue Aufnahme muss ein Aufnahmegerät aktiv sein und die vorherige Aufnahme beendet sein.</translation>
+        </message>
+        <message>
+            <source>Disable audio devices before WAV replay</source>
+            <translation>Für die WAV-Wiedergabe müssen die Audiogeräte deaktiviert sein</translation>
+        </message>
+        <message>
+            <source>Open a WAV file before replay</source>
+            <translation>Vor der Wiedergabe muss eine WAV-Datei geöffnet werden</translation>
+        </message>
+        <message>
             <source>A transmission is already active</source>
             <translation>Eine Sendung läuft bereits</translation>
         </message>

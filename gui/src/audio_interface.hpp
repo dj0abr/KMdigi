@@ -30,13 +30,16 @@ public:
     QStringList playbackNames() const;
     void start(const QString& capture, const QString& playback, quint16 pcmOut, quint16 pcmIn,
                std::uint32_t session, std::uint32_t modemSession,
-               kmaudio::SpectrumResolution resolution, bool averaging);
+               kmaudio::SpectrumResolution resolution, bool averaging, bool replay = false);
     void stop();
     void shutdown();
     void setMode(std::uint32_t modemSession, kmaudio::SpectrumResolution resolution, bool averaging);
     void setSpectrum(kmaudio::SpectrumResolution resolution, bool averaging);
     void setPlaybackLevel(int percent);
     void setCaptureGain(int percent);
+    void startRecording(const QString& file);
+    void stopRecording();
+    void prepareReplay(const QString& file);
     void setTimedAudio(kmaudio::TimedCapture handler);
     bool schedulePlayback(kmaudio::PlaybackWindow window, const std::int16_t* samples, std::size_t count);
     kmaudio::PlaybackProgress playbackProgress() const;
@@ -45,6 +48,8 @@ public:
 signals:
     void failed(std::uint32_t session, const kmdigi::UiText& message);
     void captureGainChanged(int percent, const QByteArray& message);
+    void recordingFailed(const QByteArray& message);
+    void replayFinished(const QByteArray& message);
     void spectrumReady(const QVector<float>& spectrum, const QVector<float>& waterfall);
 
 private:

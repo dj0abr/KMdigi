@@ -13,6 +13,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -158,7 +159,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     selector_(new QComboBox),
     waterfallId_(new QCheckBox), txControls_(new QWidget),
     workspace_(new QStackedWidget), waterfallPanel_(new QFrame),
-    waterfall_(new Waterfall(settings_)), state_(new QLabel),
+    waterfall_(new Waterfall(settings_)), state_(new QLabel), audioFileState_(new QLabel),
     setup_(new AudioSetup(this))
 {
     setWindowTitle(QStringLiteral("KMdigi"));
@@ -187,6 +188,41 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
             statusBar()->showMessage(tr("Empfangsordner konnte nicht geöffnet werden."), 10000);
         }
     });
+
+    auto* audioMenu = menuBar()->addMenu(QString{});
+    audioMenu->setObjectName(QStringLiteral("audioFileMenu"));
+    recordAudioAction_ = audioMenu->addAction(QString{});
+    recordAudioAction_->setObjectName(QStringLiteral("recordAudio"));
+    stopRecordingAction_ = audioMenu->addAction(QString{});
+    stopRecordingAction_->setObjectName(QStringLiteral("stopAudioRecording"));
+    audioMenu->addSeparator();
+    replayAudioAction_ = audioMenu->addAction(QString{});
+    replayAudioAction_->setObjectName(QStringLiteral("replayAudio"));
+    liveAudioAction_ = audioMenu->addAction(QString{});
+    liveAudioAction_->setObjectName(QStringLiteral("returnToLiveAudio"));
+    connect(recordAudioAction_, &QAction::triggered, this, [this] {
+        QFileDialog dialog(this);
+        dialog.setObjectName(QStringLiteral("audioRecordingDialog"));
+        dialog.setWindowTitle(tr("WAV-Aufnahme speichern"));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDirectory(QDir::homePath());
+        dialog.setNameFilter(tr("WAV-Dateien (*.wav *.WAV)"));
+        dialog.setDefaultSuffix(QStringLiteral("wav"));
+        dialog.selectFile(QDateTime::currentDateTime().toString(QStringLiteral("'KMdigi_'yyyy-MM-dd_HH-mm-ss'.wav'")));
+        if (dialog.exec() == QDialog::Accepted) {
+            const auto path = dialog.selectedFiles().first();
+            QMetaObject::invokeMethod(radio_, [radio = radio_, path] { radio->recordAudio(path); }, Qt::QueuedConnection);
+        }
+    });
+    connect(stopRecordingAction_, &QAction::triggered, radio_, &Radio::stopAudioRecording, Qt::QueuedConnection);
+    connect(replayAudioAction_, &QAction::triggered, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("WAV als RX-Quelle öffnen"),
+            QDir::homePath(), tr("WAV-Dateien (*.wav *.WAV)"));
+        if (!path.isEmpty()) {
+            QMetaObject::invokeMethod(radio_, [radio = radio_, path] { radio->replayAudio(path); }, Qt::QueuedConnection);
+        }
+    });
+    connect(liveAudioAction_, &QAction::triggered, radio_, &Radio::returnToLiveAudio, Qt::QueuedConnection);
 
     auto* setupMenu = menuBar()->addMenu(QString{});
     setupAction_ = setupMenu->addAction(QString{});
@@ -364,6 +400,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
 
     state_->setObjectName(QStringLiteral("radioStatus"));
     statusBar()->addWidget(state_, 1);
+    audioFileState_->setObjectName(QStringLiteral("audioFileState"));
+    statusBar()->addPermanentWidget(audioFileState_);
 
     auto* rxControls = new QWidget;
     auto* rxLayout = new QHBoxLayout(rxControls);
@@ -437,6 +475,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     connect(this, &MainWindow::levelRequested, radio_, &Radio::setLevel);
     connect(this, &MainWindow::captureGainRequested, radio_, &Radio::setCaptureGain);
     connect(radio_, &Radio::stateChanged, this, &MainWindow::showMode);
+    connect(radio_, &Radio::audioFileStateChanged, this, [this](bool canRecord, bool recording, bool replaying) {
+        canRecord_ = canRecord;
+        recording_ = recording;
+        replaying_ = replaying;
+        updateAudioFileControls();
+    });
     connect(radio_, &Radio::statusChanged, this, [this](const UiText& status) {
         radioStatus_ = status;
         state_->setText(radioStatus_());
@@ -472,13 +516,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         emit levelRequested(percent);
     });
 
-    retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, setupMenu, languageMenu, helpMenu,
+    retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, audioMenu, setupMenu, languageMenu, helpMenu,
                                        aboutAction, moduleLabel,
                                        level, levelLabel, levelValue, rxLevel, rxLabel] {
         setLocale(QLocale());
         imageMenu->setTitle(tr("&Bild"));
         overlayAction_->setText(tr("&Textoverlay …"));
         receivedImagesAction->setText(tr("&Empfangsordner öffnen"));
+        audioMenu->setTitle(tr("&Audio"));
+        recordAudioAction_->setText(tr("WAV aufnehmen …"));
+        stopRecordingAction_->setText(tr("Aufnahme beenden"));
+        replayAudioAction_->setText(tr("WAV als RX-Quelle öffnen …"));
+        liveAudioAction_->setText(tr("Live-Empfang wiederherstellen"));
+        updateAudioFileControls();
         setupMenu->setTitle(tr("&Setup"));
         helpMenu->setTitle(tr("&Hilfe"));
         aboutAction->setText(tr("Über KMdigi …"));
@@ -571,15 +621,30 @@ void MainWindow::showMode(const QString& id, bool audioRunning, bool ready, bool
     page->setRadioState(ready && canTransmit, transmitting);
     txControls_->setVisible(mode->supportsTransmit);
     waterfallId_->setVisible(id != QStringLiteral("ft4-8"));
-    waterfallId_->setEnabled(mode->waterfallIdLabel && !transmitting);
     if (!audioRunning) {
         waterfall_->clear();
     }
 
     audioRunning_ = audioRunning;
-    setupAction_->setEnabled(!transmitting);
     transmitting_ = transmitting;
+    updateAudioFileControls();
     updateOverlayAction();
+}
+
+void MainWindow::updateAudioFileControls()
+{
+    const bool canChangeSource = !replaying_ && !recording_ && !transmitting_;
+    recordAudioAction_->setEnabled(canChangeSource && canRecord_);
+    stopRecordingAction_->setEnabled(recording_);
+    replayAudioAction_->setEnabled(!recording_ && !transmitting_);
+    liveAudioAction_->setEnabled(replaying_);
+    setupAction_->setEnabled(canChangeSource);
+    txControls_->setEnabled(!replaying_);
+    if (const auto* mode = findMode(activeMode_)) {
+        waterfallId_->setEnabled(mode->waterfallIdLabel && !replaying_ && !transmitting_);
+    }
+    audioFileState_->setText(recording_ ? tr("WAV-Aufnahme läuft") : tr("RX-Quelle: WAV-Datei"));
+    audioFileState_->setVisible(recording_ || replaying_);
 }
 
 bool MainWindow::spectrumAveraging(const ModeSpec& mode) const

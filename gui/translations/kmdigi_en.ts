@@ -255,6 +255,46 @@
     <context>
         <name>kmdigi::MainWindow</name>
         <message>
+            <source>&amp;Audio</source>
+            <translation>&amp;Audio</translation>
+        </message>
+        <message>
+            <source>WAV aufnehmen …</source>
+            <translation>Record WAV …</translation>
+        </message>
+        <message>
+            <source>Aufnahme beenden</source>
+            <translation>Stop Recording</translation>
+        </message>
+        <message>
+            <source>WAV als RX-Quelle öffnen …</source>
+            <translation>Open WAV as RX Source …</translation>
+        </message>
+        <message>
+            <source>Live-Empfang wiederherstellen</source>
+            <translation>Return to Live Reception</translation>
+        </message>
+        <message>
+            <source>WAV-Aufnahme speichern</source>
+            <translation>Save WAV Recording</translation>
+        </message>
+        <message>
+            <source>WAV als RX-Quelle öffnen</source>
+            <translation>Open WAV as RX Source</translation>
+        </message>
+        <message>
+            <source>WAV-Dateien (*.wav *.WAV)</source>
+            <translation>WAV files (*.wav *.WAV)</translation>
+        </message>
+        <message>
+            <source>WAV-Aufnahme läuft</source>
+            <translation>Recording WAV</translation>
+        </message>
+        <message>
+            <source>RX-Quelle: WAV-Datei</source>
+            <translation>RX source: WAV file</translation>
+        </message>
+        <message>
             <source>&amp;Hilfe</source>
             <translation>&amp;Help</translation>
         </message>
@@ -534,6 +574,34 @@ Tune the beacon center to the 1500 Hz marker.</translation>
         <message>
             <source>Audiostart · %1</source>
             <translation>Audio startup · %1</translation>
+        </message>
+        <message>
+            <source>WAV-Aufnahme: %1</source>
+            <translation>WAV recording: %1</translation>
+        </message>
+        <message>
+            <source>WAV-Aufnahme läuft</source>
+            <translation>Recording WAV</translation>
+        </message>
+        <message>
+            <source>WAV-Aufnahme gespeichert</source>
+            <translation>WAV recording saved</translation>
+        </message>
+        <message>
+            <source>WAV-Wiedergabe: %1</source>
+            <translation>WAV replay: %1</translation>
+        </message>
+        <message>
+            <source>WAV-Wiedergabe läuft</source>
+            <translation>Replaying WAV</translation>
+        </message>
+        <message>
+            <source>WAV-Wiedergabe beendet</source>
+            <translation>WAV replay finished</translation>
+        </message>
+        <message>
+            <source>Live-Empfang deaktiviert</source>
+            <translation>Live reception disabled</translation>
         </message>
         <message>
             <source> · Bisherige Geräte wieder aktiv</source>

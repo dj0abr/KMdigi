@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -89,6 +90,12 @@ public:
     // Linear amplitude of outgoing capture audio, in percent. Default is 100.
     // Can be changed while running. Out-of-range values throw std::invalid_argument.
     void setTransmitLevel(int percent);
+
+    // Record the 12 kHz PCM packets delivered by a running capture device.
+    void startRecording(const std::filesystem::path& file);
+    void stopRecording();
+    // Open a WAV file for the next UDP START_FILE command. An empty path discards it.
+    void prepareReplay(const std::filesystem::path& file);
 
     // In-process audio for UTC-slotted modes. A handler selects scheduled
     // playback and receives 12 kHz PCM on the audio worker with estimated ADC time.

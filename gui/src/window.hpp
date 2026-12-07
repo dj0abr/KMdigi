@@ -34,6 +34,7 @@ signals:
 private:
     void showMode(const QString& id, bool audioRunning, bool ready, bool canTransmit,
                   bool transmitting, bool waterfallIdActive = false);
+    void updateAudioFileControls();
     void updateOverlayAction();
     void showAbout();
     bool spectrumAveraging(const ModeSpec& mode) const;
@@ -50,10 +51,15 @@ private:
     QAction* setupAction_;
     QAction* averagingAction_;
     QAction* overlayAction_;
+    QAction* recordAudioAction_;
+    QAction* stopRecordingAction_;
+    QAction* replayAudioAction_;
+    QAction* liveAudioAction_;
     QStackedWidget* workspace_;
     QWidget* waterfallPanel_;
     Waterfall* waterfall_;
     QLabel* state_;
+    QLabel* audioFileState_;
     AudioSetup* setup_;
     QString activeMode_;
     QString captureKey_;
@@ -62,6 +68,9 @@ private:
     int kgstvReceiveMode_ = 0;
     bool audioRunning_ = false;
     bool transmitting_ = false;
+    bool canRecord_ = false;
+    bool recording_ = false;
+    bool replaying_ = false;
 };
 
 void applyDarkTheme();

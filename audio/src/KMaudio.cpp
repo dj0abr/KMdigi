@@ -2,6 +2,7 @@
 #include "audio_device.hpp"
 #include "spectrum.hpp"
 #include "capture_gain.hpp"
+#include "wave_file.hpp"
 
 #include <lwkit/ModuleEvent.hpp>
 
@@ -37,11 +38,14 @@ using detail::AudioDevice;
 using detail::ScheduledOutput;
 using detail::Spectrum;
 using detail::UdpSocket;
+using detail::WaveReader;
+using detail::WaveWriter;
 using lwkit::EventKind;
 
 constexpr int wireRate = AudioInterface::sampleRate;
 constexpr int capturePacketSamples = AudioInterface::capturePacketSamples;
 constexpr int maxPlaybackPacketSamples = AudioInterface::maxPlaybackPacketSamples;
+constexpr auto capturePacketDuration = 1000ms * capturePacketSamples / wireRate;
 constexpr int fullLevel = 100;
 // Keep playback transitions bounded even if another local process keeps sending.
 constexpr int playbackDrainLimit = 1024;
@@ -70,15 +74,73 @@ struct SpectrumConfiguration {
     bool averaging;
 };
 
+class CaptureOutput {
+public:
+    CaptureOutput(int capturePort, const UdpSocket* spectrum)
+        : socket_(capturePort, false), spectrumOutput_(spectrum)
+    {
+    }
+
+    void send(const std::uint8_t* pcm, int bytes, AudioTime firstSample,
+              SpectrumConfiguration configuration, const TimedCapture& timedCapture)
+    {
+        socket_.send(pcm, bytes);
+        if (timedCapture && firstSample != AudioTime{}) {
+            std::array<std::int16_t, capturePacketSamples> samples;
+            for (int i = 0; i < bytes / 2; ++i) {
+                const int bits = pcm[2 * i] | (pcm[2 * i + 1] << 8);
+                samples[i] = static_cast<std::int16_t>(bits < 32768 ? bits : bits - 65536);
+            }
+            timedCapture(firstSample, samples.data(), bytes / 2);
+        }
+        if (spectrumOutput_) {
+            sendSpectrum(pcm, bytes, configuration);
+        }
+    }
+
+private:
+    void sendSpectrum(const std::uint8_t* pcm, int bytes, SpectrumConfiguration configuration)
+    {
+        const auto resolution = static_cast<SpectrumResolution>(configuration.resolution);
+        if (!spectrum_ || configuration.generation != spectrumGeneration_) {
+            spectrumGeneration_ = configuration.generation;
+            const auto traceResolution = resolution == SpectrumResolution::narrowband ?
+                SpectrumResolution::standard : resolution;
+            spectrum_.emplace(traceResolution, configuration.averaging);
+            waterfall_.reset();
+            if (resolution == SpectrumResolution::narrowband) {
+                waterfall_.emplace(resolution, configuration.averaging);
+            }
+        }
+
+        spectrum_->consume(pcm, bytes);
+        if (waterfall_) {
+            waterfall_->consume(pcm, bytes);
+        }
+        const auto spectrum = spectrum_->takeFrame();
+        if (!spectrum.empty()) {
+            const auto row = waterfall_ ? waterfall_->takeFrame() : std::vector<float>{};
+            detail::encodeSpectrumDatagram(spectrumPacket_, configuration.generation,
+                                           resolution, spectrum, row);
+            spectrumOutput_->send(spectrumPacket_.data(), static_cast<int>(spectrumPacket_.size()));
+        }
+    }
+
+    UdpSocket socket_;
+    const UdpSocket* spectrumOutput_;
+    std::optional<Spectrum> spectrum_;
+    std::optional<Spectrum> waterfall_;
+    std::vector<std::uint8_t> spectrumPacket_;
+    std::uint32_t spectrumGeneration_ = 0;
+};
+
 class Capture {
 public:
-    Capture(AudioContext& audio, DeviceId id, int port, const UdpSocket* spectrumOutput)
-        : socket_(port, false),
-          device_(audio, ma_device_type_capture, id),
+    Capture(AudioContext& audio, DeviceId id)
+        : device_(audio, ma_device_type_capture, id),
           ratio_(static_cast<float>(wireRate) / device_.sampleRate()),
           resampler_(createResampler(ratio_, ratio_), resamp_rrrf_destroy),
-          converted_(static_cast<std::size_t>(std::ceil(ratio_ * input_.size())) + 8),
-          spectrumOutput_(spectrumOutput)
+          converted_(static_cast<std::size_t>(std::ceil(ratio_ * input_.size())) + 8)
     {
         if (!resampler_) {
             throw std::runtime_error("Create LiquidDSP capture resampler");
@@ -90,8 +152,8 @@ public:
 
     const char* name() const noexcept { return device_.captureName(); }
 
-    void process(const std::atomic<int>& transmitLevel, SpectrumConfiguration spectrumConfiguration,
-                 const TimedCapture& timedCapture)
+    template<class Send>
+    void process(const std::atomic<int>& transmitLevel, bool timedCapture, const Send& send)
     {
         if (!timedCapture) timedEpoch_ = {};
         for (int block = 0; block < 4; ++block) {
@@ -115,17 +177,10 @@ public:
                 const auto scaled = std::lround(std::clamp(sample, -1.0f, 1.0f) * 32768.0f);
                 const auto pcm = static_cast<std::int16_t>(std::min(scaled, 32767L));
                 const auto bits = static_cast<std::uint16_t>(pcm);
-                if (timedCapture) timedSamples_[packetSize_ / 2] = pcm;
                 packet_[packetSize_++] = static_cast<std::uint8_t>(bits);
                 packet_[packetSize_++] = static_cast<std::uint8_t>(bits >> 8);
                 if (packetSize_ == static_cast<int>(packet_.size())) {
-                    socket_.send(packet_.data(), packetSize_);
-                    if (timedCapture && packetTime_ != AudioTime{}) {
-                        timedCapture(packetTime_, timedSamples_.data(), timedSamples_.size());
-                    }
-                    if (spectrumOutput_) {
-                        sendSpectrum(spectrumConfiguration);
-                    }
+                    send(packet_.data(), packetSize_, timedCapture ? packetTime_ : AudioTime{});
                     packetSize_ = 0;
                 }
             }
@@ -155,34 +210,6 @@ private:
         }
     }
 
-    void sendSpectrum(SpectrumConfiguration configuration)
-    {
-        const auto resolution = static_cast<SpectrumResolution>(configuration.resolution);
-        if (!spectrum_ || configuration.generation != spectrumGeneration_) {
-            spectrumGeneration_ = configuration.generation;
-            const auto traceResolution = resolution == SpectrumResolution::narrowband ?
-                SpectrumResolution::standard : resolution;
-            spectrum_.emplace(traceResolution, configuration.averaging);
-            waterfall_.reset();
-            if (resolution == SpectrumResolution::narrowband) {
-                waterfall_.emplace(resolution, configuration.averaging);
-            }
-        }
-
-        spectrum_->consume(packet_.data(), packet_.size());
-        if (waterfall_) {
-            waterfall_->consume(packet_.data(), packet_.size());
-        }
-        const auto spectrum = spectrum_->takeFrame();
-        if (!spectrum.empty()) {
-            const auto row = waterfall_ ? waterfall_->takeFrame() : std::vector<float>{};
-            detail::encodeSpectrumDatagram(spectrumPacket_, configuration.generation,
-                                           resolution, spectrum, row);
-            spectrumOutput_->send(spectrumPacket_.data(), static_cast<int>(spectrumPacket_.size()));
-        }
-    }
-
-    UdpSocket socket_;
     AudioDevice device_;
     float ratio_;
     Resampler resampler_;
@@ -190,16 +217,10 @@ private:
     std::vector<float> converted_;
     std::array<std::uint8_t, capturePacketSamples * 2> packet_{};
     int packetSize_ = 0;
-    std::array<std::int16_t, capturePacketSamples> timedSamples_{};
     AudioTime timedEpoch_{};
     AudioTime packetTime_{};
     std::int64_t timedFrames_ = 0;
     float packetGain_ = 1.0f;
-    const UdpSocket* spectrumOutput_;
-    std::optional<Spectrum> spectrum_;
-    std::optional<Spectrum> waterfall_;
-    std::vector<std::uint8_t> spectrumPacket_;
-    std::uint32_t spectrumGeneration_ = 0;
 };
 
 class Playback {
@@ -387,6 +408,10 @@ class AudioInterface::Impl {
     struct Stream {
         std::unique_ptr<Playback> playback;
         std::unique_ptr<Capture> capture;
+        std::unique_ptr<CaptureOutput> output;
+        std::unique_ptr<WaveReader> replay;
+        std::chrono::steady_clock::time_point nextReplayPacket{};
+        AudioTime nextReplayTime{};
         std::thread gain;
     };
 
@@ -486,6 +511,34 @@ public:
             throw std::invalid_argument("Transmit level must be between 0 and 100 percent");
         }
         transmitLevel_.store(percent, std::memory_order_relaxed);
+    }
+
+    void startRecording(const std::filesystem::path& file)
+    {
+        const std::lock_guard lock(fileMutex_);
+        if (!captureReady_ || recording_) {
+            throw std::logic_error("Recording requires an active capture device and no current recording");
+        }
+        recording_ = std::make_unique<WaveWriter>(file);
+    }
+
+    void stopRecording()
+    {
+        std::unique_ptr<WaveWriter> recording;
+        {
+            const std::lock_guard lock(fileMutex_);
+            recording = std::move(recording_);
+        }
+        if (recording) {
+            recording->finish();
+        }
+    }
+
+    void prepareReplay(const std::filesystem::path& file)
+    {
+        auto replay = file.empty() ? nullptr : std::make_unique<WaveReader>(file);
+        const std::lock_guard lock(fileMutex_);
+        preparedReplay_ = std::move(replay);
     }
 
     void setTimedAudio(TimedCapture handler)
@@ -698,13 +751,15 @@ private:
 
     void openStream(Stream& stream, const UdpSocket* status, const UdpSocket* spectrum)
     {
-        auto& audio = audioContext();
         if (playbackId_ != disabledDevice) {
             stream.playback = std::make_unique<Playback>(
-                audio, playbackId_, playbackPort_, scheduled_, playbackLevel_);
+                audioContext(), playbackId_, playbackPort_, scheduled_, playbackLevel_);
         }
         if (captureId_ != disabledDevice) {
-            stream.capture = std::make_unique<Capture>(audio, captureId_, capturePort_, spectrum);
+            stream.capture = std::make_unique<Capture>(audioContext(), captureId_);
+        }
+        if (stream.capture || stream.replay) {
+            stream.output = std::make_unique<CaptureOutput>(capturePort_, spectrum);
         }
         if (stream.playback) {
             stream.playback->start();
@@ -715,6 +770,10 @@ private:
         }
         if (stream.capture) {
             stream.capture->start();
+            {
+                const std::lock_guard lock(fileMutex_);
+                captureReady_ = true;
+            }
             if (status) {
                 const std::lock_guard lock(gainControl_);
                 requestedGain_.reset();
@@ -727,8 +786,17 @@ private:
         report(status, EventKind::ready);
     }
 
-    void closeStream(Stream& stream)
+    void closeStream(Stream& stream, const UdpSocket* status)
     {
+        {
+            const std::lock_guard lock(fileMutex_);
+            captureReady_ = false;
+        }
+        try {
+            stopRecording();
+        } catch (const std::exception& error) {
+            report(status, EventKind::recordingFailed, error.what());
+        }
         {
             const std::lock_guard lock(gainControl_);
             gainStopped_ = true;
@@ -739,8 +807,7 @@ private:
         }
         playbackRate_.store(0);
         scheduled_.cancel();
-        stream.capture.reset();
-        stream.playback.reset();
+        stream = {};
         {
             const std::lock_guard lock(playbackControl_);
             playbackReady_ = false;
@@ -750,18 +817,72 @@ private:
         running_.store(false);
     }
 
-    void processStream(Stream& stream)
+    void writeRecording(const std::uint8_t* pcm, int bytes, const UdpSocket* status)
     {
-        if (stream.capture) {
-            if (stream.capture->stopped()) {
-                throw std::runtime_error("Capture device stopped");
+        const std::lock_guard lock(fileMutex_);
+        if (recording_) {
+            try {
+                recording_->write(pcm, bytes);
+            } catch (const std::exception& error) {
+                recording_.reset();
+                report(status, EventKind::recordingFailed, error.what());
             }
+        }
+    }
+
+    template<class Send>
+    void processReplay(Stream& stream, const UdpSocket* status, const Send& send)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (stream.nextReplayTime == AudioTime{}) {
+            stream.nextReplayPacket = now;
+            stream.nextReplayTime = std::chrono::system_clock::now();
+        }
+        // Use the sample clock, independent of system time changes and worker wakeup jitter.
+        std::array<std::uint8_t, capturePacketSamples * 2> pcm;
+        for (int i = 0; i < 4 && now >= stream.nextReplayPacket; ++i) {
+            if (stream.replay->finished()) {
+                stream.replay.reset();
+                report(status, EventKind::replayFinished);
+                return;
+            }
+            int bytes;
+            try {
+                bytes = static_cast<int>(stream.replay->read(pcm.data(), pcm.size()));
+            } catch (const std::exception& error) {
+                stream.replay.reset();
+                report(status, EventKind::replayFinished, error.what());
+                return;
+            }
+            send(pcm.data(), bytes, stream.nextReplayTime);
+            stream.nextReplayPacket += capturePacketDuration;
+            stream.nextReplayTime += capturePacketDuration;
+        }
+    }
+
+    void processStream(Stream& stream, const UdpSocket* status)
+    {
+        if (stream.capture || stream.replay) {
             TimedCapture handler;
             {
                 const std::lock_guard lock(timedCaptureMutex_);
                 handler = timedCapture_;
             }
-            stream.capture->process(transmitLevel_, spectrumConfiguration_.load(), handler);
+            const auto configuration = spectrumConfiguration_.load();
+            const auto send = [&](const std::uint8_t* pcm, int bytes, AudioTime firstSample) {
+                if (stream.capture) {
+                    writeRecording(pcm, bytes, status);
+                }
+                stream.output->send(pcm, bytes, firstSample, configuration, handler);
+            };
+            if (stream.capture) {
+                if (stream.capture->stopped()) {
+                    throw std::runtime_error("Capture device stopped");
+                }
+                stream.capture->process(transmitLevel_, bool(handler), send);
+            } else {
+                processReplay(stream, status, send);
+            }
         }
         if (stream.playback) {
             if (stream.playback->stopped()) {
@@ -802,13 +923,13 @@ private:
             ready.set_value();
             initialized = true;
             while (!stopRequested_.load()) {
-                processStream(stream);
+                processStream(stream, status ? &*status : nullptr);
                 std::this_thread::sleep_for(2ms);
             }
         } catch (const std::exception& error) {
             workerError(status ? &*status : nullptr, initialized, ready, error);
         }
-        closeStream(stream);
+        closeStream(stream, status ? &*status : nullptr);
     }
 
     std::string executeCommand(Stream& stream, const UdpSocket& control,
@@ -823,7 +944,7 @@ private:
             appendDevices(list, 'P', devices.playback);
             return list;
         }
-        if (command == "CHECK" || command == "START") {
+        if (command == "CHECK" || command == "START" || command == "START_FILE") {
             requireStreamStopped();
             constexpr auto maxDeviceId = std::numeric_limits<DeviceId>::max();
             const auto capture = static_cast<DeviceId>(number(fields, disabledDevice, maxDeviceId));
@@ -848,7 +969,18 @@ private:
                 pcmOut == wire::controlPort || pcmIn == wire::controlPort) {
                 throw std::invalid_argument("Use separate UDP ports for audio and GUI data");
             }
-            validateDevices(capture, playback);
+            if (command == "START_FILE") {
+                if (capture != disabledDevice || playback != disabledDevice) {
+                    throw std::invalid_argument("Disable audio devices before WAV replay");
+                }
+                const std::lock_guard lock(fileMutex_);
+                if (!preparedReplay_) {
+                    throw std::logic_error("Open a WAV file before replay");
+                }
+                stream.replay = std::move(preparedReplay_);
+            } else {
+                validateDevices(capture, playback);
+            }
 
             captureId_ = capture;
             playbackId_ = playback;
@@ -861,7 +993,7 @@ private:
             try {
                 openStream(stream, &control, &control);
             } catch (...) {
-                closeStream(stream);
+                closeStream(stream, &control);
                 throw;
             }
             return std::to_string(generation);
@@ -898,7 +1030,7 @@ private:
         }
         if (command == "STOP") {
             endOfCommand(fields);
-            closeStream(stream);
+            closeStream(stream, &control);
             return {};
         }
         throw std::invalid_argument("Unknown audio command");
@@ -965,17 +1097,17 @@ private:
             while (!stopRequested_.load()) {
                 processCommands(stream, *control, lastId, reply);
                 try {
-                    processStream(stream);
+                    processStream(stream, &*control);
                 } catch (const std::exception& error) {
                     report(&*control, EventKind::failed, error.what());
-                    closeStream(stream);
+                    closeStream(stream, &*control);
                 }
                 std::this_thread::sleep_for(isRunning() ? 2ms : 10ms);
             }
         } catch (const std::exception& error) {
             workerError(control && isRunning() ? &*control : nullptr, initialized, ready, error);
         }
-        closeStream(stream);
+        closeStream(stream, control ? &*control : nullptr);
         audio_.reset();
     }
 
@@ -995,6 +1127,10 @@ private:
     bool gainStopped_ = true;
     std::atomic<SpectrumConfiguration> spectrumConfiguration_{{0, 0, true}};
     std::atomic<int> transmitLevel_{fullLevel};
+    std::mutex fileMutex_;
+    bool captureReady_ = false;
+    std::unique_ptr<WaveWriter> recording_;
+    std::unique_ptr<WaveReader> preparedReplay_;
     std::mutex timedCaptureMutex_;
     TimedCapture timedCapture_;
     ScheduledOutput scheduled_;
@@ -1037,6 +1173,9 @@ void AudioInterface::setPlaybackEnabled(bool enabled) { impl_->setPlaybackEnable
 void AudioInterface::finishPlayback() { impl_->finishPlayback(); }
 void AudioInterface::setPlaybackLevel(int percent) noexcept { impl_->setPlaybackLevel(percent); }
 void AudioInterface::setTransmitLevel(int percent) { impl_->setTransmitLevel(percent); }
+void AudioInterface::startRecording(const std::filesystem::path& file) { impl_->startRecording(file); }
+void AudioInterface::stopRecording() { impl_->stopRecording(); }
+void AudioInterface::prepareReplay(const std::filesystem::path& file) { impl_->prepareReplay(file); }
 void AudioInterface::setTimedAudio(TimedCapture handler) { impl_->setTimedAudio(std::move(handler)); }
 bool AudioInterface::schedulePlayback(PlaybackWindow window, const std::int16_t* samples, std::size_t count)
 {

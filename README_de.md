@@ -71,6 +71,14 @@ Leite das USB-Audio aus dem SDR über ein virtuelles Audiogerät an KMdigi. Unte
 
 ![Audio-Einstellungen in KMdigi mit Aufnahme und Wiedergabe](docs/screenshots/audio-einstellungen.png)
 
+### Empfangsaudio für Dekodertests aufzeichnen
+
+1. Vor dem Satellitenüberflug **Audio → WAV aufnehmen …** wählen und die Datei benennen. Nach dem Überflug **Aufnahme beenden** wählen.
+2. Zum Testen das gewünschte Modul wählen und die Datei über **Audio → WAV als RX-Quelle öffnen …** laden. Dekoder und Wasserfall erhalten die Aufnahme in Echtzeit. Der Sendebetrieb ist in dieser Zeit deaktiviert.
+3. Am Dateiende bleiben die Ergebnisse sichtbar. Für einen weiteren Durchlauf öffne die Datei erneut. Mit **Live-Empfang wiederherstellen** wechselst du zurück zum Audiogerät.
+
+KMdigi speichert das Empfangssignal im Format **WAV, 12 kHz, Mono, 16-Bit-PCM**. Dateien in diesem Format lassen sich auch bei deaktivierten Audiogeräten abspielen.
+
 ## Betriebsarten
 
 Für die Frequenz gilt der [Schmalband-Bandplan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/).

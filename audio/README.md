@@ -66,6 +66,7 @@ Erfolg wird mit `KMA1 <id> OK` bestätigt, bei Bedarf gefolgt von LF und UTF-8-N
 | `DEVICES` | | Im Stoppzustand Geräte auflisten. Je Gerät eine LF-terminierte Zeile `C<TAB>ID<TAB>Name` für Aufnahme oder `P<TAB>ID<TAB>Name` für Wiedergabe. Namen sind UTF-8. `%`, Tab, CR und LF werden als `%25`, `%09`, `%0D` und `%0A` kodiert. IDs gelten für die jeweilige Richtung und Prozessinstanz. |
 | `CHECK` | `capture playback` | Im Stoppzustand die Gerätekombination prüfen. |
 | `START` | `capture playback pcmOut pcmIn audioSession modemSession resolution level [averaging]` | Geräte und PCM-Ports konfigurieren und den Audiothread starten. Die Antwort enthält die neue Spektrumgeneration als Dezimalzahl. `OK` bestätigt, dass die Audiogeräte geöffnet und gestartet sind. |
+| `START_FILE` | wie `START`, mit `capture playback` gleich `-1 -1` | Die mit `prepareReplay(path)` geöffnete WAV-Datei abspielen. Die Antwort enthält die neue Spektrumgeneration. |
 | `MODE` | `modemSession resolution [averaging]` | Bei laufendem Audio die Wiedergabesitzung und Spektrumanalyse wechseln. Die Antwort enthält die neue Spektrumgeneration als Dezimalzahl. |
 | `SPECTRUM` | `resolution [averaging]` | Bei laufendem Audio die Spektrumanalyse neu einstellen. Die Wiedergabesitzung läuft weiter. Die Antwort enthält die neue Spektrumgeneration als Dezimalzahl. |
 | `LEVEL` | `percent` | Softwarepegel für Wiedergabe-PCM setzen. |
@@ -75,7 +76,7 @@ Erfolg wird mit `KMA1 <id> OK` bestätigt, bei Bedarf gefolgt von LF und UTF-8-N
 Geräte-ID `0` wählt den Systemstandard, `-1` deaktiviert eine Richtung. Mindestens eine Richtung muss aktiv sein. Die PCM-Ports liegen zwischen 1 und 65535 und unterscheiden sich voneinander sowie von beiden GUI-Steuerports. `audioSession` muss als vorzeichenlose 32-Bit-Zahl ungleich null sein. `modemSession` ist ebenfalls eine vorzeichenlose 32-Bit-Zahl. `0` aktiviert die eigenständige Wiedergabe ohne Modemmarkierungen. Für `resolution` steht `0` für Standard, `1` für Schmalband und `2` für Wasserfalltext. `averaging` schaltet die Kombination zweier aufeinanderfolgender FFTs ein (`1`) oder aus (`0`). Standardmäßig ist sie bei Standard und Schmalband an und bei Wasserfalltext aus. Der lineare Wiedergabepegel in `START` und `LEVEL` reicht von 0 bis 250.
 `GAIN` für den Aufnahmepegel bleibt auf 0 bis 100 begrenzt.
 
-`KME1`-Audioereignisse tragen die `audioSession` aus `START`. Relevante Ereignisnummern sind 1 (bereit), 2 (Fehler, Text), 8 (RX-Systempegel, Wert in Prozent und Gerätename als Text) und 9 (Mixerfehler, Text). Die GUI verwirft Ereignisse aus früheren Audiositzungen. `KMSP` enthält die von `START`, `MODE` oder `SPECTRUM` bestätigte Spektrumgeneration und wird bei deaktivierter Aufnahme nicht gesendet.
+`KME1`-Audioereignisse tragen die `audioSession` aus `START` oder `START_FILE`. Relevante Ereignisnummern sind 1 (bereit), 2 (Fehler, Text), 8 (RX-Systempegel, Wert in Prozent und Gerätename als Text), 9 (Mixerfehler, Text), 10 (Aufnahmefehler, Text) und 11 (WAV-Wiedergabe beendet, bei Fehler mit Text). `KMSP` enthält die aktuelle Spektrumgeneration und wird gesendet, solange Empfangsaudio von einem Gerät oder einer WAV-Datei anliegt.
 
 Beispiel für zwei Befehle nach dem Start des Bibliotheksthreads, mit Standardgeräten und Standardauflösung.
 
@@ -135,6 +136,8 @@ audio.stop();
 Für eine konkrete Soundkarte setzt man die ID aus der jeweiligen Liste ein. Die IDs gelten innerhalb derselben `AudioInterface`-Instanz. Mit `disabledDevice` kann man eine Richtung abschalten. `devices()`, `setDevices()` und `setUdpPorts()` sind im gestoppten Zustand aufrufbar. `start()` wartet auf Geräte und Sockets und meldet Startfehler als C++-Ausnahme. Bei einem späteren Abbruch liefert `isRunning()` den Wert `false` und `lastError()` die Fehlermeldung. Der Destruktor ruft `stop()` automatisch auf.
 
 `setTransmitLevel(int percent)` stellt die Amplitude der gesendeten Aufnahme linear ein. `100` ist der Standardpegel, `50` halbiert die Amplitude und `0` sendet weiterhin UDP-Pakete mit Stille. Die Einstellung kann vor dem Start und während der Aufnahme gesetzt werden und bleibt beim Neustart des Audiothreads erhalten. Werte außerhalb von 0 bis 100 lösen `std::invalid_argument` aus.
+
+`startRecording(path)` schreibt bei laufendem Aufnahmegerät die übertragenen PCM-Samples in eine WAV-Datei. `stopRecording()` schließt die Datei. Im UDP-Steuermodus öffnet `prepareReplay(path)` eine WAV-Datei mit denselben PCM-Parametern für den nächsten `START_FILE`-Befehl. Die Samples werden in Echtzeit an die Empfangsschnittstellen und die Spektrumanalyse weitergegeben. Nach dem Dateiende bleibt die Audiositzung bis `STOP` ohne Eingangssignal aktiv.
 
 
 `setPlaybackLevel(int percent)` stellt den linearen Wiedergabepegel von 0 bis 250 % ein.

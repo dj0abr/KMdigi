@@ -10,7 +10,8 @@
 namespace lwkit {
 
 enum class EventKind : std::uint8_t {
-    ready = 1, failed, notice, txStarted, txFinished, txAborted, txFailed, captureGain, captureGainError
+    ready = 1, failed, notice, txStarted, txFinished, txAborted, txFailed, captureGain, captureGainError,
+    recordingFailed, replayFinished
 };
 
 inline constexpr std::size_t eventHeaderBytes = 13;
@@ -59,7 +60,7 @@ inline bool decodeEvent(const void* data, std::size_t count, ModuleEvent& event)
     }
     const auto* bytes = static_cast<const std::uint8_t*>(data);
     if (!std::equal(eventMagic.begin(), eventMagic.end(), bytes) || bytes[4] == 0 ||
-        bytes[4] > static_cast<std::uint8_t>(EventKind::captureGainError)) {
+        bytes[4] > static_cast<std::uint8_t>(EventKind::replayFinished)) {
         return false;
     }
     event = {static_cast<EventKind>(bytes[4]), getEventWord(bytes + 5), getEventWord(bytes + 9),

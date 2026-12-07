@@ -32,6 +32,10 @@ public slots:
     void startAudio(const QString& captureKey, const QString& playbackKey);
     void listDevices();
     void applyDevices(const QString& captureKey, const QString& playbackKey);
+    void recordAudio(const QString& file);
+    void stopAudioRecording();
+    void replayAudio(const QString& file);
+    void returnToLiveAudio();
     void startWaterfallText(const QString& modeId, const QString& text, int rowMs, int level);
     void stopTransmit(const QString& modeId);
     void sendText(const QString& modeId, const QByteArray& text);
@@ -42,6 +46,7 @@ public slots:
 signals:
     void stateChanged(const QString& modeId, bool audioRunning, bool ready, bool canTransmit,
                       bool transmitting, bool waterfallIdActive);
+    void audioFileStateChanged(bool canRecord, bool recording, bool replaying);
     void statusChanged(const kmdigi::UiText& message);
     void captureChanged(const QString& capture);
     void captureGainChanged(const QString& capture, int percent, const kmdigi::UiText& note);
@@ -54,12 +59,13 @@ signals:
 
 private:
     void enumerateDevices();
-    void startAudioSession(const QString& captureKey, const QString& playbackKey);
+    void startAudioSession(const QString& captureKey, const QString& playbackKey, bool replay = false);
     UiText stopAudioSession();
     void activateMode();
     void updatePlaybackLevel();
     void deactivateMode();
     void publishState();
+    bool canRecordAudio() const;
     void handleModemEvent(const QByteArray& packet);
     void startTransmission(const QString& modeId, std::function<void(Modem&)> start,
                            std::shared_ptr<const QTemporaryDir> imageDirectory = {}, const QString& idText = {});
@@ -83,6 +89,8 @@ private:
     int levelPercent_ = 100;
     bool spectrumAveraging_ = true;
     bool audioStarted_ = false;
+    bool recording_ = false;
+    bool replaying_ = false;
     bool modemReady_ = false;
     bool stoppingTransmission_ = false;
     bool transmitting_ = false;

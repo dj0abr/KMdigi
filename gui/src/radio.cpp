@@ -50,7 +50,7 @@ Radio::Radio(QObject* parent)
     });
     connect(&audio_, &AudioInterface::captureGainChanged, this,
             [this](int percent, const QByteArray& message) {
-        if (audioStarted_ && captureKey_ != disabledDeviceKey) {
+        if (canRecordAudio()) {
             emit captureGainChanged(captureKey_, percent, [percent, message] {
                 if (percent < 0) {
                     return translateModuleMessage(message);
@@ -60,6 +60,20 @@ Radio::Radio(QObject* parent)
                     note += QLatin1Char('\n');
                 }
                 return note + tr("Systempegel des Aufnahmegeräts. Die Änderung gilt auch für andere Anwendungen.");
+            });
+        }
+    });
+    connect(&audio_, &AudioInterface::recordingFailed, this, [this](const QByteArray& message) {
+        if (std::exchange(recording_, false)) {
+            emit statusChanged([message] { return tr("WAV-Aufnahme: %1").arg(translateModuleMessage(message)); });
+            publishState();
+        }
+    });
+    connect(&audio_, &AudioInterface::replayFinished, this, [this](const QByteArray& message) {
+        if (replaying_) {
+            emit statusChanged([message] {
+                return message.isEmpty() ? tr("WAV-Wiedergabe beendet")
+                                         : tr("WAV-Wiedergabe: %1").arg(translateModuleMessage(message));
             });
         }
     });
@@ -154,7 +168,7 @@ void Radio::setFtStation(const FtStation& station)
 
 void Radio::ftCommand(const ft8::Command& command)
 {
-    if (selection_->id == QStringLiteral("ft4-8") && modemReady_ && audioStarted_ &&
+    if (selection_->id == QStringLiteral("ft4-8") && modemReady_ && audioStarted_ && !replaying_ &&
         playbackKey_ != disabledDeviceKey) {
         static_cast<FtModem&>(*modem_).command(command);
     }
@@ -179,9 +193,11 @@ void Radio::listDevices()
     }
 }
 
-void Radio::startAudioSession(const QString& captureKey, const QString& playbackKey)
+void Radio::startAudioSession(const QString& captureKey, const QString& playbackKey, bool replay)
 {
-    enumerateDevices();
+    if (!replay) {
+        enumerateDevices();
+    }
     audioSession_ = ++nextSession_;
     const bool hsmodem = selection_->id == QStringLiteral("kgstv") &&
                          isHsmodemMode(receiveModes_.value(selection_->id));
@@ -194,22 +210,27 @@ void Radio::startAudioSession(const QString& captureKey, const QString& playback
     }
     try {
         audio_.start(captureKey, playbackKey, modemInputPort, playbackPort, audioSession_,
-                     modemSession_, selection_->waterfall.resolution, spectrumAveraging_);
+                     modemSession_, selection_->waterfall.resolution, spectrumAveraging_, replay);
     } catch (const std::exception& error) {
         throw UiError([detail = errorText(error)] { return tr("libKMaudio · %1").arg(detail()); });
     }
 
-    captureKey_ = captureKey;
-    playbackKey_ = playbackKey;
     audioStarted_ = true;
-    if (captureKey_ != disabledDeviceKey) {
-        emit captureChanged(captureKey_);
+    replaying_ = replay;
+    if (!replay) {
+        captureKey_ = captureKey;
+        playbackKey_ = playbackKey;
+        if (captureKey_ != disabledDeviceKey) {
+            emit captureChanged(captureKey_);
+        }
     }
 }
 
 void Radio::startAudio(const QString& captureKey, const QString& playbackKey)
 {
     if (!audioStarted_) {
+        captureKey_ = captureKey;
+        playbackKey_ = playbackKey;
         try {
             startAudioSession(captureKey, playbackKey);
             emit statusChanged([mode = selection_] { return tr("%1 bereit").arg(mode->displayName()); });
@@ -225,15 +246,24 @@ void Radio::startAudio(const QString& captureKey, const QString& playbackKey)
 
 UiText Radio::stopAudioSession()
 {
-    if (audioStarted_ && captureKey_ != disabledDeviceKey) {
+    UiText recordingError;
+    if (std::exchange(recording_, false)) {
+        try {
+            audio_.stopRecording();
+        } catch (const std::exception& error) {
+            recordingError = errorText(error);
+        }
+    }
+    if (canRecordAudio()) {
         emit captureChanged({});
     }
     deactivateMode();
     audioSession_ = 0;
     audioStarted_ = false;
+    replaying_ = false;
     try {
         audio_.stop();
-        return {};
+        return recordingError;
     } catch (const std::exception& error) {
         return errorText(error);
     }
@@ -241,6 +271,9 @@ UiText Radio::stopAudioSession()
 
 void Radio::applyDevices(const QString& captureKey, const QString& playbackKey)
 {
+    if (recording_ || replaying_) {
+        return;
+    }
     const bool restart = audioStarted_;
     const auto previousCapture = captureKey_;
     const auto previousPlayback = playbackKey_;
@@ -274,6 +307,83 @@ void Radio::applyDevices(const QString& captureKey, const QString& playbackKey)
         });
     }
     publishState();
+}
+
+bool Radio::canRecordAudio() const
+{
+    return audioStarted_ && !replaying_ && captureKey_ != disabledDeviceKey;
+}
+
+void Radio::recordAudio(const QString& file)
+{
+    if (!canRecordAudio() || recording_ || transmitting_ || file.isEmpty()) {
+        return;
+    }
+    try {
+        audio_.startRecording(file);
+        recording_ = true;
+        emit statusChanged([] { return tr("WAV-Aufnahme läuft"); });
+    } catch (const std::exception& error) {
+        emit statusChanged([detail = errorText(error)] { return tr("WAV-Aufnahme: %1").arg(detail()); });
+    }
+    publishState();
+}
+
+void Radio::stopAudioRecording()
+{
+    if (!std::exchange(recording_, false)) {
+        return;
+    }
+    try {
+        audio_.stopRecording();
+        emit statusChanged([] { return tr("WAV-Aufnahme gespeichert"); });
+    } catch (const std::exception& error) {
+        emit statusChanged([detail = errorText(error)] { return tr("WAV-Aufnahme: %1").arg(detail()); });
+    }
+    publishState();
+}
+
+void Radio::replayAudio(const QString& file)
+{
+    if (recording_ || transmitting_ || file.isEmpty()) {
+        return;
+    }
+    try {
+        audio_.prepareReplay(file);
+    } catch (const std::exception& error) {
+        emit statusChanged([detail = errorText(error)] { return tr("WAV-Wiedergabe: %1").arg(detail()); });
+        return;
+    }
+    const bool resumeLive = audioStarted_ && !replaying_;
+    try {
+        if (const auto error = stopAudioSession()) {
+            throw UiError(error);
+        }
+        startAudioSession(disabledDeviceKey, disabledDeviceKey, true);
+        emit statusChanged([] { return tr("WAV-Wiedergabe läuft"); });
+    } catch (const std::exception& error) {
+        stopAudioSession();
+        audio_.prepareReplay({});
+        if (resumeLive) {
+            startAudio(captureKey_, playbackKey_);
+        }
+        emit statusChanged([detail = errorText(error)] { return tr("WAV-Wiedergabe: %1").arg(detail()); });
+    }
+    publishState();
+}
+
+void Radio::returnToLiveAudio()
+{
+    if (!replaying_) {
+        return;
+    }
+    stopAudioSession();
+    if (captureKey_ == disabledDeviceKey && playbackKey_ == disabledDeviceKey) {
+        emit statusChanged([] { return tr("Live-Empfang deaktiviert"); });
+        publishState();
+    } else {
+        startAudio(captureKey_, playbackKey_);
+    }
 }
 
 void Radio::activateMode()
@@ -319,8 +429,9 @@ void Radio::publishState()
 {
     const bool ready = audioStarted_ && modemReady_;
     emit stateChanged(selection_->id, audioStarted_, ready,
-                      ready && selection_->supportsTransmit && playbackKey_ != disabledDeviceKey,
+                      ready && !replaying_ && selection_->supportsTransmit && playbackKey_ != disabledDeviceKey,
                       transmitting_, bool(waterfallId_));
+    emit audioFileStateChanged(canRecordAudio(), recording_, replaying_);
 }
 
 void Radio::startTransmit(const QString& modeId, const QString& file, int mode,
@@ -344,7 +455,7 @@ void Radio::startTransmission(const QString& modeId, std::function<void(Modem&)>
                               std::shared_ptr<const QTemporaryDir> imageDirectory, const QString& idText)
 {
     if (modeId != selection_->id || !selection_->supportsTransmit || !audioStarted_ || !modemReady_ ||
-        transmitting_ ||
+        transmitting_ || replaying_ ||
         playbackKey_ == disabledDeviceKey) {
         publishState();
         return;
@@ -453,7 +564,7 @@ void Radio::stopTransmit(const QString& modeId)
 void Radio::sendText(const QString& modeId, const QByteArray& text)
 {
     if (modeId == QStringLiteral("ft4-8") && modeId == selection_->id && modemReady_ &&
-        audioStarted_ && playbackKey_ != disabledDeviceKey) {
+        audioStarted_ && !replaying_ && playbackKey_ != disabledDeviceKey) {
         modem_->sendText(text);
         return;
     }
@@ -486,7 +597,7 @@ void Radio::setLevel(int percent)
 
 void Radio::setCaptureGain(const QString& capture, int percent)
 {
-    if (audioStarted_ && capture == captureKey_ && capture != disabledDeviceKey) {
+    if (canRecordAudio() && capture == captureKey_) {
         try {
             audio_.setCaptureGain(percent);
         } catch (const std::exception& error) {

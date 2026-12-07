@@ -22,11 +22,14 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QDataStream>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QFocusEvent>
 #include <QFrame>
@@ -127,6 +130,7 @@ private slots:
     void textOverlay();
     void overlayPresets();
     void savedHsmodemAudioStartup();
+    void replayWavWithoutAudioDevices();
     void liveAudio();
     void liveWaterfallId();
     void liveRxGain();
@@ -2115,6 +2119,96 @@ void Integration::savedHsmodemAudioStartup()
     }
 }
 
+void Integration::replayWavWithoutAudioDevices()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const auto path = files.filePath(QStringLiteral("Überflug 1.wav"));
+    constexpr int rate = kmaudio::wire::sampleRate, bitSamples = 264;
+    QByteArray pcm;
+    {
+        QDataStream out(&pcm, QIODevice::WriteOnly);
+        out.setByteOrder(QDataStream::LittleEndian);
+        double phase = 0;
+        const auto tone = [&](bool mark, int length) {
+            for (int i = 0; i < length; ++i) {
+                out << qint16(std::lround(12000 * std::sin(phase)));
+                phase += 6.283185307179586 * (mark ? 2125 : 2295) / rate;
+            }
+        };
+        tone(true, 12 * bitSamples);
+        // Independent ITA2 fixture: LTRS, BYE, carriage return and line feed.
+        for (const int code : {31, 25, 21, 1, 8, 2}) {
+            tone(false, bitSamples);
+            for (int bit = 0; bit < 5; ++bit) {
+                tone((code & (1 << bit)) != 0, bitSamples);
+            }
+            tone(true, 3 * bitSamples / 2);
+        }
+        tone(true, 4 * bitSamples);
+    }
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QDataStream out(&file);
+        out.setByteOrder(QDataStream::LittleEndian);
+        out.writeRawData("RIFF", 4);
+        out << quint32(36 + pcm.size());
+        out.writeRawData("WAVEfmt ", 8);
+        out << quint32(16) << quint16(1) << quint16(1) << quint32(rate)
+            << quint32(2 * rate) << quint16(2) << quint16(16);
+        out.writeRawData("data", 4);
+        out << quint32(pcm.size());
+        QCOMPARE(out.writeRawData(pcm.constData(), pcm.size()), int(pcm.size()));
+        QCOMPARE(out.status(), QDataStream::Ok);
+    }
+
+    Radio radio;
+    QByteArray decoded;
+    bool replayEnded = false;
+    const auto rtty = QStringLiteral("rtty");
+    connect(&radio, &Radio::payloadReceived, &radio, [&](const QString& id, const QByteArray& payload) {
+        if (id == rtty) decoded += payload;
+    });
+    connect(&radio, &Radio::statusChanged, &radio, [&](const UiText& text) {
+        replayEnded |= text().contains(QStringLiteral("WAV-Wiedergabe beendet"));
+    });
+    QSignalSpy state(&radio, &Radio::stateChanged);
+    QSignalSpy fileState(&radio, &Radio::audioFileStateChanged);
+    QSignalSpy spectrum(&radio, &Radio::spectrumReady);
+    radio.selectMode(rtty, false);
+    radio.startAudio(disabledDeviceKey, disabledDeviceKey);
+    QVERIFY(!state.isEmpty() && !state.last().at(1).toBool());
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    radio.replayAudio(path);
+    QTRY_VERIFY_WITH_TIMEOUT(!fileState.isEmpty() && fileState.last().at(2).toBool(), 4000);
+    QTRY_VERIFY_WITH_TIMEOUT(state.last().at(2).toBool(), 4000);
+    QVERIFY(!fileState.last().at(0).toBool() && !fileState.last().at(1).toBool());
+    QVERIFY(!state.last().at(3).toBool());
+    QTRY_VERIFY_WITH_TIMEOUT(decoded.contains("BYE\r\n"), 6000);
+    QVERIFY(!spectrum.isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(replayEnded, 4000);
+    QVERIFY(elapsed.elapsed() >= pcm.size() * 1000 / (2 * rate) - 100);
+    QVERIFY(fileState.last().at(2).toBool());
+    QVERIFY(!state.last().at(3).toBool());
+
+    radio.replayAudio(files.filePath(QStringLiteral("Fehlender Überflug.wav")));
+    QVERIFY(fileState.last().at(2).toBool());
+    QVERIFY(decoded.contains("BYE\r\n"));
+    decoded.clear();
+    replayEnded = false;
+    radio.replayAudio(path);
+    QTRY_VERIFY_WITH_TIMEOUT(decoded.contains("BYE\r\n"), 6000);
+    QTRY_VERIFY_WITH_TIMEOUT(replayEnded, 4000);
+
+    radio.returnToLiveAudio();
+    QVERIFY(!fileState.last().at(2).toBool());
+    QVERIFY(!state.last().at(1).toBool());
+    radio.shutdown();
+}
+
 void Integration::liveAudio()
 {
     const auto capture = qEnvironmentVariable("KMDIGI_TEST_CAPTURE");
@@ -2137,6 +2231,31 @@ void Integration::liveAudio()
                                  !spectrum.last()[1].value<QVector<float>>().isEmpty(), 3000);
     QCOMPARE(spectrum.last()[1].value<QVector<float>>().size(),
              kmaudio::narrowbandWaterfallBins);
+
+    QTemporaryDir recordingFolder;
+    QVERIFY(recordingFolder.isValid());
+    QFile recording(recordingFolder.filePath(QStringLiteral("Live-Aufnahme Größe.wav")));
+    QSignalSpy fileState(&radio, &Radio::audioFileStateChanged);
+    radio.recordAudio(recording.fileName());
+    QTRY_VERIFY(!fileState.isEmpty() && fileState.last().at(1).toBool());
+    spectrum.clear();
+    QTRY_VERIFY_WITH_TIMEOUT(spectrum.size() >= 3, 3000);
+    radio.stopAudioRecording();
+    QTRY_VERIFY(!fileState.last().at(1).toBool());
+    QVERIFY(state.last().at(1).toBool());
+    QVERIFY(recording.open(QIODevice::ReadOnly));
+    const auto header = recording.read(44);
+    QCOMPARE(header.size(), 44);
+    QCOMPARE(header.left(4), QByteArray("RIFF"));
+    QCOMPARE(header.mid(8, 8), QByteArray("WAVEfmt "));
+    QCOMPARE(qFromLittleEndian<quint16>(header.constData() + 20), quint16(1));
+    QCOMPARE(qFromLittleEndian<quint16>(header.constData() + 22), quint16(1));
+    QCOMPARE(qFromLittleEndian<quint32>(header.constData() + 24), quint32(kmaudio::wire::sampleRate));
+    QCOMPARE(qFromLittleEndian<quint16>(header.constData() + 34), quint16(16));
+    QCOMPARE(header.mid(36, 4), QByteArray("data"));
+    QVERIFY(recording.size() > header.size());
+    QCOMPARE(qint64(qFromLittleEndian<quint32>(header.constData() + 40)) + header.size(), recording.size());
+    recording.close();
 
     spectrum.clear();
     radio.selectMode(QStringLiteral("sstv"), true);

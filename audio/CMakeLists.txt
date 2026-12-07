@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KMaudio VERSION 1.7.0 LANGUAGES C CXX)
+project(KMaudio VERSION 1.8.0 LANGUAGES C CXX)
 
 find_path(LWKIT_PROTOCOL_INCLUDE_DIR lwkit/ModuleEvent.hpp
     HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../common/include" REQUIRED)
@@ -60,6 +60,7 @@ add_library(KMaudio SHARED
     src/spectrum.cpp
     src/spectrum_datagram.cpp
     src/udp.cpp
+    src/wave_file.cpp
     "${kmaudio_miniaudio_SOURCE_DIR}/miniaudio.c"
 )
 add_library(KMaudio::KMaudio ALIAS KMaudio)
