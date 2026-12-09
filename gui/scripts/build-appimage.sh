@@ -38,12 +38,27 @@ image_name="KMdigi-$arch.AppImage"
 KMDIGI_INSTALL_DIR="$app_dir/usr" "$script_dir/build.sh" "$@" \
     -DCMAKE_INSTALL_BINDIR=bin -DCMAKE_INSTALL_LIBDIR=lib
 
+# linuxdeploy excludes libusb by default. Hamlib needs it for USB backends.
+if rigctld_libraries=$(ldd "$rigctld" 2>/dev/null); then
+    libusb=$(sed -nE 's/^[[:space:]]*libusb-1\.0\.so\.0 => (\/.*) \(0x[[:xdigit:]]+\)$/\1/p' <<< "$rigctld_libraries")
+    if [[ -n $libusb ]]; then
+        install -Dm755 -- "$libusb" "$app_dir/usr/lib/libusb-1.0.so.0"
+    fi
+fi
+
 license_dir="$app_dir/usr/licenses/Hamlib"
 for license in /usr/share/doc/libhamlib-utils/copyright \
         /usr/share/common-licenses/{GPL-2,GPL-3,LGPL-2.1} \
         /usr/share/licenses/hamlib/*; do
     if [[ -f $license ]]; then
         install -Dm644 -- "$license" "$license_dir/${license##*/}"
+    fi
+done
+
+for package in libusb-1.0-0 libreadline8 libtinfo6; do
+    license="/usr/share/doc/$package/copyright"
+    if [[ -f $license ]]; then
+        install -Dm644 -- "$license" "$app_dir/usr/share/doc/$package/copyright"
     fi
 done
 
