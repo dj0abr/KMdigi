@@ -10,6 +10,9 @@
 #include <lwkit/ModuleEvent.hpp>
 
 #include <QDebug>
+#include <QEventLoop>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPointer>
 
 #include <stdexcept>
@@ -27,12 +30,17 @@ static_assert(kmaudio::wire::sampleRate == kmrtty::RttyInterface::sampleRate &&
 
 } // namespace
 
-Radio::Radio(QObject* parent)
-    : QObject(parent), audio_(this), selection_(&modes().front())
+Radio::Radio(quint16 sdrUdpPort, QObject* parent)
+    : QObject(parent), audio_(this), rig_(this), sdrUdp_(this), sdrUdpPort_(sdrUdpPort),
+      pttDrain_(this), selection_(&modes().front())
 {
     qRegisterMetaType<UiText>("kmdigi::UiText");
     qRegisterMetaType<FtStation>("kmdigi::FtStation");
     qRegisterMetaType<FtUpdate>("kmdigi::FtUpdate");
+    pttDrain_.setTimerType(Qt::PreciseTimer);
+    pttDrain_.setInterval(5);
+    connect(&pttDrain_, &QTimer::timeout, this, &Radio::checkPttDrain);
+    connect(&rig_, &RigControl::pttConnectionLost, this, &Radio::stopOnPttFailure);
     connect(&audio_, &AudioInterface::spectrumReady, this, [this](const auto& trace, const auto& row) {
         if (modem_) {
             emit spectrumReady(trace, row);
@@ -76,6 +84,179 @@ Radio::Radio(QObject* parent)
                                          : tr("WAV-Wiedergabe: %1").arg(translateModuleMessage(message));
             });
         }
+    });
+}
+
+void Radio::configureRig(const RigSettings& settings)
+{
+    if (shuttingDown_) return;
+    if (pttPhase_ != PttPhase::idle || rig_.pttMayBeOn() || sdrPttOn_) {
+        nextRigSettings_ = settings;
+        return;
+    }
+    rig_.configure(settings);
+}
+
+void Radio::restoreDialFrequency()
+{
+    const auto& dial = ftStation_.dial;
+    setDialFrequency(dial.txHz, dial.rxHz);
+}
+
+void Radio::setDialFrequency(qint64 txHz, qint64 rxHz)
+{
+    if (shuttingDown_ || txHz <= 0) return;
+    rig_.tune(txHz, rxHz > 0);
+    pendingSdrHz_ = rxHz > 0 ? rxHz : txHz;
+    if (!sdrPttOn_) sendPendingSdrFrequency();
+}
+
+bool Radio::sendSdr(const QJsonObject& message)
+{
+    try {
+        sdrUdp_.send(QJsonDocument(message).toJson(QJsonDocument::Compact), sdrUdpPort_);
+        return true;
+    } catch (const std::exception& error) {
+        emit statusChanged([detail = errorText(error)] { return tr("SDR-UDP: %1").arg(detail()); });
+        return false;
+    }
+}
+
+bool Radio::sendPendingSdrFrequency()
+{
+    if (pendingSdrHz_ == 0) return true;
+    // The supported dial frequencies are exactly representable even with Qt 5 JSON numbers.
+    if (!sendSdr({{QStringLiteral("frequency_hz"), double(pendingSdrHz_)}})) return false;
+    pendingSdrHz_ = 0;
+    return true;
+}
+
+void Radio::keyPtt(RigControl::PttReply ready, RigControl::Time latest)
+{
+    const bool catPtt = rig_.pttEnabled();
+    if (shuttingDown_ || pttPhase_ != PttPhase::idle ||
+        (latest != RigControl::Time{} && std::chrono::system_clock::now() >= latest)) {
+        ready(false);
+        return;
+    }
+    if (rig_.pttMayBeOn() || sdrPttOn_) {
+        ready(false);
+        releasePtt();
+        return;
+    }
+    pttPhase_ = PttPhase::requesting;
+    pttReady_ = std::move(ready);
+    pttOnReplyPending_ = catPtt;
+    slotPtt_ = latest != RigControl::Time{};
+    publishState();
+    if (!catPtt) {
+        pttSent();
+        return;
+    }
+    std::function<void()> sent;
+    if (slotPtt_) sent = [this] { pttSent(); };
+    rig_.setPtt(true, [this](bool ok) { pttOnReply(ok); }, latest, std::move(sent));
+}
+
+void Radio::pttSent()
+{
+    if (pttPhase_ != PttPhase::requesting) return;
+    pttPhase_ = PttPhase::keyed;
+    auto ready = std::exchange(pttReady_, {});
+    if (!ready) {
+        finishPtt();
+        return;
+    }
+    sdrPttOn_ = sendPendingSdrFrequency() && sendSdr({{QStringLiteral("ptt"), true}});
+    if (!sdrPttOn_) {
+        ready(false);
+        finishPtt();
+        return;
+    }
+    ready(true);
+}
+
+void Radio::pttOnReply(bool ok)
+{
+    pttOnReplyPending_ = false;
+    if (pttPhase_ == PttPhase::requesting) {
+        if (ok) {
+            pttSent();
+        } else {
+            auto ready = std::exchange(pttReady_, {});
+            pttPhase_ = PttPhase::keyed;
+            if (ready) ready(false);
+            finishPtt();
+        }
+    } else if (!ok && pttPhase_ == PttPhase::keyed) {
+        stopOnPttFailure();
+    }
+    if (pttPhase_ == PttPhase::draining) checkPttDrain();
+}
+
+void Radio::stopOnPttFailure()
+{
+    if (auto* ft = qobject_cast<FtModem*>(modem_.get())) {
+        ft->stopTransmit();
+        finishPtt();
+    } else if (transmitting_) {
+        stopTransmit(selection_->id);
+    } else {
+        finishPtt();
+    }
+}
+
+void Radio::finishPtt()
+{
+    if (pttPhase_ == PttPhase::requesting) {
+        pttReady_ = {};
+        rig_.cancelPendingPttOn();
+        return;
+    }
+    if (pttPhase_ != PttPhase::keyed) return;
+    pttPhase_ = PttPhase::draining;
+    audio_.finishPlayback();
+    pttDrainElapsed_.start();
+    pttDrain_.start();
+    checkPttDrain();
+}
+
+void Radio::checkPttDrain()
+{
+    if (pttPhase_ != PttPhase::draining) return;
+    if (audio_.playbackPending()) {
+        if (pttDrainElapsed_.elapsed() < 2000) return;
+        stopAudioSession();
+        emit statusChanged([] { return tr("Audioausgabe konnte nicht beendet werden."); });
+    }
+    if (pttOnReplyPending_) {
+        if (slotPtt_) rig_.abandonPttOnReply();
+        return;
+    }
+    pttDrain_.stop();
+    releasePtt();
+}
+
+void Radio::releasePtt(bool retry)
+{
+    pttPhase_ = PttPhase::releasing;
+    if (sdrPttOn_ && sendSdr({{QStringLiteral("ptt"), false}})) sdrPttOn_ = false;
+    rig_.setPtt(false, [this, retry](bool ok) {
+        if ((!ok || sdrPttOn_) && retry) {
+            releasePtt(false);
+            return;
+        }
+        pttPhase_ = PttPhase::idle;
+        if (ok && !sdrPttOn_) {
+            if (auto settings = std::exchange(nextRigSettings_, std::nullopt)) configureRig(*settings);
+            if (!shuttingDown_) sendPendingSdrFrequency();
+        } else if (sdrPttOn_) {
+            emit statusChanged([] { return tr("SDR-PTT AUS konnte nicht gesendet werden. Sender prüfen."); });
+        } else {
+            emit statusChanged([] { return tr("PTT AUS wurde nicht bestätigt. Sender prüfen."); });
+        }
+        publishState();
+        emit pttReleased();
     });
 }
 
@@ -279,7 +460,7 @@ UiText Radio::stopAudioSession()
 
 void Radio::applyDevices(const QString& captureKey, const QString& playbackKey)
 {
-    if (recording_ || replaying_ || transmitting_) {
+    if (recording_ || replaying_ || transmitting_ || pttPhase_ != PttPhase::idle) {
         return;
     }
     const bool restart = audioStarted_;
@@ -324,7 +505,7 @@ bool Radio::canRecordAudio() const
 
 void Radio::recordAudio(const QString& file)
 {
-    if (!canRecordAudio() || recording_ || transmitting_ || file.isEmpty()) {
+    if (!canRecordAudio() || recording_ || transmitting_ || pttPhase_ != PttPhase::idle || file.isEmpty()) {
         return;
     }
     try {
@@ -353,7 +534,7 @@ void Radio::stopAudioRecording()
 
 void Radio::replayAudio(const QString& file)
 {
-    if (recording_ || transmitting_ || file.isEmpty()) {
+    if (recording_ || transmitting_ || pttPhase_ != PttPhase::idle || file.isEmpty()) {
         return;
     }
     try {
@@ -398,7 +579,7 @@ void Radio::activateMode()
 {
     const int mode = receiveModes_.value(selection_->id);
     if (selection_->id == QStringLiteral("ft4-8")) {
-        auto ft = std::make_unique<FtModem>(audio_, ftStation_);
+        auto ft = std::make_unique<FtModem>(audio_, ftStation_, this);
         ft->setQrzApiKey(qrzApiKey_);
         connect(ft.get(), &FtModem::updated, this, &Radio::ftUpdated);
         modem_ = std::move(ft);
@@ -432,6 +613,7 @@ void Radio::deactivateMode()
     }
     transmitting_ = false;
     transmitImageDirectory_.reset();
+    finishPtt();
 }
 
 void Radio::publishState()
@@ -439,7 +621,9 @@ void Radio::publishState()
     const bool ready = audioStarted_ && modemReady_;
     emit stateChanged(selection_->id, audioStarted_, ready,
                       ready && !replaying_ && selection_->supportsTransmit && playbackKey_ != disabledDeviceKey,
-                      transmitting_, bool(waterfallId_));
+                      transmitting_ || pttPhase_ != PttPhase::idle,
+                      waterfallId_ || pttPhase_ == PttPhase::requesting || pttPhase_ == PttPhase::draining ||
+                          pttPhase_ == PttPhase::releasing);
     emit audioFileStateChanged(canRecordAudio(), recording_, replaying_);
 }
 
@@ -464,13 +648,26 @@ void Radio::startTransmission(const QString& modeId, std::function<void(Modem&)>
                               std::shared_ptr<const QTemporaryDir> imageDirectory, const QString& idText)
 {
     if (modeId != selection_->id || !selection_->supportsTransmit || !audioStarted_ || !modemReady_ ||
-        transmitting_ || replaying_ ||
+        transmitting_ || pttPhase_ != PttPhase::idle || replaying_ || shuttingDown_ ||
         playbackKey_ == disabledDeviceKey) {
         publishState();
         return;
     }
     // Keep prepared images alive through the ID and the asynchronous image transfer.
     transmitImageDirectory_ = std::move(imageDirectory);
+    keyPtt([this, start = std::move(start), idText](bool ok) mutable {
+        if (ok) {
+            beginTransmission(std::move(start), idText);
+        } else {
+            transmitImageDirectory_.reset();
+            emit statusChanged([] { return tr("Senden: PTT konnte nicht gestartet werden."); });
+            publishState();
+        }
+    });
+}
+
+void Radio::beginTransmission(std::function<void(Modem&)> start, const QString& idText)
+{
     if (idText.isEmpty()) {
         startModemTransmission(start);
         return;
@@ -495,6 +692,7 @@ void Radio::startTransmission(const QString& modeId, std::function<void(Modem&)>
     } catch (const std::exception& error) {
         clearWaterfallId();
         transmitImageDirectory_.reset();
+        finishPtt();
         emit statusChanged([detail = errorText(error)] { return tr("Wasserfall-ID: %1").arg(detail()); });
     }
     publishState();
@@ -512,6 +710,7 @@ void Radio::startModemTransmission(const std::function<void(Modem&)>& start)
         }
         transmitting_ = false;
         transmitImageDirectory_.reset();
+        finishPtt();
         emit statusChanged([detail = errorText(error)] { return tr("Sendestart: %1").arg(detail()); });
     }
     publishState();
@@ -539,6 +738,7 @@ void Radio::handleWaterfallIdEvent(const QByteArray& packet)
         clearWaterfallId();
         transmitting_ = false;
         transmitImageDirectory_.reset();
+        finishPtt();
         emit statusChanged([message = QByteArray(event.text.data(), int(event.text.size()))] {
             return message.isEmpty() ? tr("Wasserfall-ID wurde abgebrochen")
                                      : tr("Wasserfall-ID: %1").arg(translateModuleMessage(message));
@@ -549,13 +749,20 @@ void Radio::handleWaterfallIdEvent(const QByteArray& packet)
 
 void Radio::stopTransmit(const QString& modeId)
 {
-    if (modeId != selection_->id || !modem_ || !transmitting_ || stoppingTransmission_) {
+    if (modeId != selection_->id || !modem_ || stoppingTransmission_) return;
+    if (pttPhase_ == PttPhase::requesting) {
+        transmitImageDirectory_.reset();
+        finishPtt();
+        emit statusChanged([] { return tr("Sendestart abgebrochen."); });
+        publishState();
         return;
     }
+    if (!transmitting_) return;
     if (waterfallId_) {
         clearWaterfallId();
         transmitting_ = false;
         transmitImageDirectory_.reset();
+        finishPtt();
         emit statusChanged([mode = selection_] { return tr("Sendung gestoppt · %1 bereit").arg(mode->displayName()); });
         publishState();
         return;
@@ -617,6 +824,16 @@ void Radio::setCaptureGain(const QString& capture, int percent)
 
 void Radio::shutdown()
 {
+    shuttingDown_ = true;
+    nextRigSettings_.reset();
+    deactivateMode();
+    if (pttPhase_ == PttPhase::idle && (rig_.pttMayBeOn() || sdrPttOn_)) releasePtt();
+    if (pttPhase_ != PttPhase::idle) {
+        QEventLoop drain;
+        connect(this, &Radio::pttReleased, &drain, &QEventLoop::quit);
+        QTimer::singleShot(16000, &drain, &QEventLoop::quit);
+        drain.exec();
+    }
     stopAudioSession();
     audio_.shutdown();
 }
@@ -661,6 +878,7 @@ void Radio::handleModemEvent(const QByteArray& packet)
     case EventKind::txFailed:
         transmitting_ = stoppingTransmission_ = false;
         transmitImageDirectory_.reset();
+        if (selection_->id != QStringLiteral("ft4-8")) finishPtt();
         if (event.kind == EventKind::txFailed) {
             emit statusChanged([message] { return tr("Senden: %1").arg(translateModuleMessage(message)); });
         } else if (event.kind == EventKind::txAborted) {

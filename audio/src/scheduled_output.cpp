@@ -28,61 +28,79 @@ bool ScheduledOutput::queue(PlaybackWindow window, std::vector<float> samples)
     end_ = {};
     cutoff_ = std::chrono::steady_clock::now() +
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(window.deadline - now);
-    progress_ = {window.id, PlaybackProgress::State::waiting};
+    setProgress({window.id, PlaybackProgress::State::waiting});
     return true;
 }
 
 void ScheduledOutput::cancel()
 {
     const std::lock_guard lock(mutex_);
-    progress_ = {};
     waveform_.clear();
+    setProgress({});
 }
 
-PlaybackProgress ScheduledOutput::progress() const
+void ScheduledOutput::setProgress(PlaybackProgress progress) noexcept
 {
-    const std::lock_guard lock(mutex_);
-    return progress_;
+    progress_ = progress;
+    // Writers hold mutex_. Sequentially consistent atomics let readers reject
+    // a snapshot taken during a publication, when the version is odd or changes.
+    progressVersion_.fetch_add(1);
+    publishedId_.store(progress.id);
+    publishedState_.store(progress.state);
+    publishedFirstSample_.store(progress.firstSample.time_since_epoch().count());
+    progressVersion_.fetch_add(1);
 }
 
-void ScheduledOutput::render(float* output, std::uint32_t count, std::uint32_t rate,
+PlaybackProgress ScheduledOutput::progress() const noexcept
+{
+    for (;;) {
+        const auto version = progressVersion_.load();
+        if (version & 1) continue;
+        const PlaybackProgress snapshot{
+            publishedId_.load(), publishedState_.load(),
+            AudioTime{AudioTime::duration{publishedFirstSample_.load()}}
+        };
+        if (version == progressVersion_.load()) return snapshot;
+    }
+}
+
+std::uint32_t ScheduledOutput::render(float* output, std::uint32_t count, std::uint32_t rate,
                              AudioTime first, int percent) noexcept
 {
     std::fill_n(output, count, 0.0f);
     const std::unique_lock lock(mutex_, std::try_to_lock);
     using State = PlaybackProgress::State;
     if (!lock || !enabled.load() ||
-        (progress_.state != State::waiting && progress_.state != State::playing)) return;
+        (progress_.state != State::waiting && progress_.state != State::playing)) return 0;
 
     if (end_ != AudioTime{}) {
-        if (first >= end_) progress_.state = State::completed;
-        return;
+        if (first >= end_) setProgress({progress_.id, State::completed, progress_.firstSample});
+        return 0;
     }
     const auto limit = std::min(window_.deadline - first,
         std::chrono::duration_cast<AudioTime::duration>(cutoff_ - std::chrono::steady_clock::now()));
     if (limit <= AudioTime::duration::zero()) {
-        progress_.state = State::failed;
-        return;
+        setProgress({progress_.id, State::failed, progress_.firstSample});
+        return 0;
     }
     const auto available = std::min<std::size_t>(count, timeToFrames(limit, rate));
     std::size_t offset = 0;
     if (progress_.state == State::waiting) {
         if (first < window_.start) {
             offset = timeToFrames(window_.start - first, rate);
-            if (offset >= available) return;
+            if (offset >= available) return 0;
             first += framesToTime(offset, rate);
         }
         if (first > window_.latestStart) {
-            progress_.state = State::failed;
-            return;
+            setProgress({progress_.id, State::failed});
+            return 0;
         }
         cursor_ = std::min(waveform_.size(), timeToFrames(first - window_.start, rate));
         if (cursor_ == waveform_.size()) {
-            progress_.state = State::failed;
-            return;
+            setProgress({progress_.id, State::failed});
+            return 0;
         }
-        progress_.firstSample = first;
-        progress_.state = State::playing;
+        setProgress({progress_.id, State::playing, first});
     }
 
     const auto frames = std::min(available - offset, waveform_.size() - cursor_);
@@ -91,6 +109,7 @@ void ScheduledOutput::render(float* output, std::uint32_t count, std::uint32_t r
                    output + offset, [gain](float x) { return std::clamp(x * gain, -1.0f, 1.0f); });
     cursor_ += frames;
     if (cursor_ == waveform_.size()) end_ = first + framesToTime(frames, rate);
+    return frames ? static_cast<std::uint32_t>(offset + frames) : 0;
 }
 
 } // namespace kmaudio::detail

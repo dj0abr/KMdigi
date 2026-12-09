@@ -132,7 +132,9 @@ JPEG-Entwicklungsbibliothek (`libjpeg-dev`) benötigt. Für den RX-Systempegel b
 ./dist/linux/bin/KMdigi
 ```
 
-Das Skript baut und testet die Anwendung. Es verwendet bevorzugt die CMake-Pakete in `../audio/dist/linux`, `../rtty/dist/linux`, `../sstv/dist/linux`, `../kgstv/dist/linux`, `../hsmodem/dist/linux`, `../wftext/dist/linux`, `../pskbake/dist/linux` und `../mmbake/dist/linux`. KMdigi benötigt KMaudio ab 1.8, KMrtty ab 1.2, KMsstv ab 1.3, KMkgstv ab 1.4, KMhsmodem ab 1.4, KMmmbake ab 1.1 sowie KMwaterfalltext und KMpskbake ab 1.0. Fehlende oder zu alte Pakete baut das Skript aus den Nachbarquellen in das eigene Buildverzeichnis. Über `KMAUDIO_PREFIX`, `KMRTTY_PREFIX`, `KMSSTV_PREFIX`, `KMKGSTV_PREFIX`, `KMHSMODEM_PREFIX`, `KMWATERFALLTEXT_PREFIX`, `KMPSKBAKE_PREFIX` und `KMMMBAKE_PREFIX` lassen sich stattdessen eigene Installationen auswählen. `KMDIGI_MODULE_SOURCE_DIR` verweist optional auf ein anderes Elternverzeichnis mit `audio`, `rtty`, `sstv`, `kgstv`, `hsmodem`, `wftext`, `pskbake` und `mmbake`. `KMDIGI_BUILD_DIR` und `KMDIGI_INSTALL_DIR` überschreiben die Ausgabeorte. Für einen Bibliotheksbuild aus den Quellen lädt CMake die Drittanbieterabhängigkeiten beim ersten Mal per Git oder als Quellarchiv.
+Das Skript baut und testet die Anwendung. Es verwendet bevorzugt die CMake-Pakete in `../audio/dist/linux`, `../rtty/dist/linux`, `../sstv/dist/linux`, `../kgstv/dist/linux`, `../hsmodem/dist/linux`, `../wftext/dist/linux`, `../pskbake/dist/linux` und `../mmbake/dist/linux`. KMdigi benötigt KMaudio ab 1.9, KMrtty ab 1.2, KMsstv ab 1.3, KMkgstv ab 1.4, KMhsmodem ab 1.4, KMmmbake ab 1.1 sowie KMwaterfalltext und KMpskbake ab 1.0. Fehlende oder zu alte Pakete baut das Skript aus den Nachbarquellen in das eigene Buildverzeichnis. Über `KMAUDIO_PREFIX`, `KMRTTY_PREFIX`, `KMSSTV_PREFIX`, `KMKGSTV_PREFIX`, `KMHSMODEM_PREFIX`, `KMWATERFALLTEXT_PREFIX`, `KMPSKBAKE_PREFIX` und `KMMMBAKE_PREFIX` lassen sich stattdessen eigene Installationen auswählen. `KMDIGI_MODULE_SOURCE_DIR` verweist optional auf ein anderes Elternverzeichnis mit `audio`, `rtty`, `sstv`, `kgstv`, `hsmodem`, `wftext`, `pskbake` und `mmbake`. `KMDIGI_BUILD_DIR` und `KMDIGI_INSTALL_DIR` überschreiben die Ausgabeorte. Für einen Bibliotheksbuild aus den Quellen lädt CMake die Drittanbieterabhängigkeiten beim ersten Mal per Git oder als Quellarchiv.
+
+`./scripts/build-appimage.sh` verpackt KMdigi und `rigctld` mit ihren Laufzeitbibliotheken. Installiere vor diesem Build `libhamlib-utils` unter Debian oder Ubuntu.
 
 libft8 benötigt GNU Fortran, FFTW, Boost, curl und nlohmann-json. Unter Debian
 oder Ubuntu kommen dafür die Pakete `gfortran`, `libfftw3-dev`,
@@ -144,7 +146,7 @@ Checkout oder aus dem Verzeichnis in `LIBFT8_SOURCE_DIR`.
 LIBFT8_SOURCE_DIR=/pfad/zu/libft8 bash scripts/build.sh
 ```
 
-Alternativ verweist `LIBFT8_PREFIX` auf die Installation von libft8 0.3.2
+Alternativ verweist `LIBFT8_PREFIX` auf die Installation von libft8 0.3.4
 oder neuer mit Windows-Port. Bei direktem CMake-Aufruf heißt der
 entsprechende Suchpfad `libft8_ROOT`.
 
@@ -172,6 +174,10 @@ Die Module verwenden beim Bau den gemeinsamen Protokollheader aus `../common/inc
 
 Wähle **FT4/8** in der Hauptleiste und **FT4** oder **FT8** oben auf der
 Seite. Die Uhr und der Fortschrittsbalken zeigen den laufenden UTC-Slot.
+Unter den Sendebedienelementen stehen der QSO-Zustand, das Ziel und die
+geplante Nachricht mit Erstversuch oder Wiederholungsnummer. Während
+KMdigi auf eine Antwort wartet, zeigt es den frühesten Slot und die
+Nachricht, die bei ausbleibender Antwort wiederholt werden kann.
 **Nur CQ** filtert die Empfangstabelle. Im unteren Protokoll stehen eigene
 Aussendungen und empfangene Nachrichten mit dem eigenen Rufzeichen.
 
@@ -180,20 +186,22 @@ Für TX Rufzeichen und Locator eintragen und ein Wiedergabegerät auswählen.
 Ein Klick auf eine empfangene Station ruft sie an. Im Auto-Modus
 kann libft8 auf CQ und Direktanrufe antworten oder selbst wiederholt CQ
 rufen. **Abbrechen** stoppt die Wiedergabe und schaltet den Auto-Modus aus.
-Die PTT wird wie bei den anderen Betriebsarten am Funkgerät oder
-extern bedient. Für FT4/FT8 muss die Rechneruhr mit UTC synchronisiert sein.
+Mit **PTT über CAT** im Transceiver-Setup versendet KMdigi den PTT-EIN-Befehl
+vor dem geplanten Audiostart. Der UTC-Slot läuft auch bei ausbleibender Quittung.
+PTT AUS folgt nach der Wiedergabe einschließlich der Ausgabepufferzeit.
+Für FT4/FT8 muss die Rechneruhr mit UTC synchronisiert sein.
 
-**Frequenz** neben der UTC-Anzeige wählt die Dial-Frequenz für das ADIF-Logbuch.
+**Frequenz** neben der UTC-Anzeige wählt die Dial-Frequenz für das ADIF-Logbuch und die CAT-Abstimmung.
 KMdigi merkt sich die Auswahl getrennt für FT4 und FT8. Die Liste verwendet die
 bevorzugten Standardwerte aus WSJT-X von 160 m bis 70 cm, soweit für die jeweilige
 Betriebsart vorhanden. QO-100 trägt 2400,040 MHz Uplink und 10489,540 MHz Downlink
-mit `PROP_MODE=SAT` und `SAT_NAME=QO-100` ein. Die Frequenzwahl dient dem Logbuch.
+mit `PROP_MODE=SAT` und `SAT_NAME=QO-100` ein. Für CAT gilt bei QO-100 die im Transceiver-Setup hinterlegte Gerätefrequenz.
 **TX-Audio (Hz)** ist die Tonfrequenz im Audiopassband. Abgeschlossene QSOs landen
 in `ft4-8.adi` im KMdigi-Benutzerdatenordner. FT8 erscheint als `MODE=FT8`, FT4
 im ADIF-Format als `MODE=MFSK` mit `SUBMODE=FT4`.
 [WSJT-X-Frequenzliste](https://github.com/WSJTX/wsjtx/blob/master/models/FrequencyList.cpp) · [QO-100-Bandplan](https://amsat-dl.org/p4-a-nb-transponder-bandplan-und-betriebsrichtlinien/)
 
-Unter **Setup → Einstellungen … → Logbuch** kannst du den QRZ.com-API-Schlüssel hinterlegen. KMdigi speichert ihn in den lokalen Programmeinstellungen und übernimmt ihn beim nächsten Start des FT4/FT8-Modems. Das Feld zu leeren und mit **OK** zu bestätigen entfernt den gespeicherten Schlüssel. Mit Schlüssel und gewählter Frequenz kann libft8 den ADIF-Eintrag an QRZ.com übertragen.
+Unter **Setup → Einstellungen … → Logbuch** kannst du den QRZ.com-Logbook-API-Schlüssel hinterlegen. Das Auge im Eingabefeld blendet ihn für fünf Sekunden ein. KMdigi übernimmt ihn nach **OK**, sobald FT4/FT8 wieder im Leerlauf ist. Das Feld zu leeren und mit **OK** zu bestätigen entfernt den gespeicherten Schlüssel. Für den Upload eines abgeschlossenen QSOs braucht libft8 die gewählte Dial-Frequenz und ein QRZ-Abonnement mit API-Zugriff. Das FT4/FT8-Protokoll zeigt den lokalen ADIF-Eintrag, erfolgreiche QRZ-Uploads und eine Meldung, wenn QRZ den API-Schlüssel ausdrücklich als ungültig zurückweist.
 
 ## Weitere Module
 

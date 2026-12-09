@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sample_queue.hpp"
 #include "scheduled_output.hpp"
 #include <miniaudio.h>
 
@@ -26,23 +27,6 @@ private:
     std::vector<ma_device_id> playbackIds_;
 };
 
-// Exactly one producer and one consumer. Indices wrap as unsigned integers.
-class SampleQueue {
-public:
-    void prepare(std::uint32_t minimumCapacity);
-    std::uint32_t size() const noexcept;
-    std::uint32_t push(const float* source, std::uint32_t count) noexcept;
-    std::uint32_t pop(float* destination, std::uint32_t count, std::uint32_t* first = nullptr) noexcept;
-    void discard() noexcept;
-
-private:
-    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
-    std::vector<float> samples_;
-    std::uint32_t mask_ = 0;
-    std::atomic<std::uint32_t> read_{0};
-    std::atomic<std::uint32_t> write_{0};
-};
-
 class AudioDevice {
 public:
     AudioDevice(AudioContext& context, ma_device_type direction, DeviceId id,
@@ -54,26 +38,26 @@ public:
     void start();
     std::uint32_t sampleRate() const noexcept { return device_.sampleRate; }
     bool stopped() const noexcept { return stopped_.load(std::memory_order_relaxed); }
+    void setDraining(bool draining) noexcept { draining_.store(draining, std::memory_order_relaxed); }
+    bool playbackPending() const noexcept;
     SampleQueue& queue() noexcept { return queue_; }
-    AudioTime captureTime(std::uint32_t frame) const noexcept;
     const char* captureName() const noexcept { return device_.capture.name; }
 
 private:
     static void transfer(ma_device*, void*, const void*, ma_uint32) noexcept;
     static void notify(const ma_device_notification*) noexcept;
     void play(float* output, ma_uint32 count) noexcept;
-    void capture(const float* input, ma_uint32 count) noexcept;
 
     ma_device device_{};
     SampleQueue queue_;
     ScheduledOutput* scheduled_;
     const std::atomic<int>* gain_;
-    std::atomic<std::uint32_t> captureVersion_{0};
-    std::atomic<std::uint32_t> capturedFrames_{0};
-    std::atomic<std::int64_t> captureNanos_{0};
     std::uint32_t prefill_ = 0;
     bool primed_ = false; // Used only by the playback callback.
     std::atomic<bool> stopped_{false};
+    std::atomic<bool> draining_{false};
+    std::atomic<bool> rendering_{false};
+    std::atomic<std::chrono::steady_clock::duration::rep> outputEnd_{0};
 };
 
 } // namespace kmaudio::detail

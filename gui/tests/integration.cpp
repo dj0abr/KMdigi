@@ -65,6 +65,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -116,8 +117,9 @@ bool bindLoopback(QUdpSocket& socket)
         if (!socket.bind(QHostAddress::LocalHost, 0, QUdpSocket::DontShareAddress)) {
             return false;
         }
-        if (socket.localPort() < kmaudio::wire::defaultCapturePort ||
-            socket.localPort() > kmmmbake::wire::guiPort) {
+        const auto port = socket.localPort();
+        if (port != Radio::defaultSdrUdpPort &&
+            (port < kmaudio::wire::defaultCapturePort || port > kmmmbake::wire::guiPort)) {
             return true;
         }
         socket.close();
@@ -251,8 +253,15 @@ private slots:
     void aboutDialog();
     void ftWorkspace();
     void ftFrequencySelection();
+    void ftSendStatus();
     void ftTransmitWithoutArming();
+    void ftQrzKeyChange();
     void setupDialog();
+    void rigctldBandSelection();
+    void rigctldStartupFrequency();
+    void rigctldPtt();
+    void sdrUdpFrequency();
+    void liveSdrUdpPtt();
     void languageSelection();
     void mmBakeDatagrams();
     void preferences();
@@ -270,12 +279,19 @@ private slots:
     void recordOpenedFolder(const QUrl& url) { openedFolder_ = url; }
 
 private:
+    QUdpSocket sdrSink_;
     QTcpServer trackerProxy_;
     QUrl openedFolder_;
 };
 
 void Integration::initTestCase()
 {
+    // Keep commands from tests that do not inspect SDR traffic away from the real SDR.
+    QVERIFY2(bindLoopback(sdrSink_), qPrintable(sdrSink_.errorString()));
+    connect(&sdrSink_, &QUdpSocket::readyRead, this, [this] {
+        while (sdrSink_.hasPendingDatagrams()) sdrSink_.receiveDatagram();
+    });
+
     // MainWindow starts the tracker even when a test only exercises its digital tab.
     QVERIFY(trackerProxy_.listen(QHostAddress::LocalHost));
     connect(&trackerProxy_, &QTcpServer::newConnection, this, [this] {
@@ -1092,7 +1108,7 @@ void Integration::workspace()
     disableAudioForLayoutTest();
     applyDarkTheme();
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
     auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
@@ -1343,7 +1359,7 @@ void Integration::satTrackerTabs()
     QCOMPARE(elements.write(csv), qint64(csv.size()));
     elements.close();
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
     auto* digital = window.findChild<QWidget*>(QStringLiteral("digitalModesPage"));
@@ -1610,7 +1626,7 @@ void Integration::satMapObserverSelection()
         QDir().rmdir(cacheRoot);
     });
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.resize(960, 740);
     window.show();
     auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
@@ -1763,7 +1779,7 @@ void Integration::satTrackerObserverSetup()
     QCOMPARE(elements.write(csv), qint64(csv.size()));
     elements.close();
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.resize(1100, 800);
     window.show();
     auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
@@ -2237,7 +2253,7 @@ void Integration::aboutDialog()
     disableAudioForLayoutTest();
     QSettings().setValue(settings::language, QStringLiteral("en"));
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     auto* help = window.findChild<QMenu*>(QStringLiteral("helpMenu"));
     auto* action = window.findChild<QAction*>(QStringLiteral("aboutKMdigi"));
     QVERIFY(help && action && help->actions().contains(action));
@@ -2265,7 +2281,7 @@ void Integration::ftWorkspace()
     disableAudioForLayoutTest();
     applyDarkTheme();
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
     auto* page = window.findChild<FtPage*>();
@@ -2384,6 +2400,25 @@ void Integration::ftWorkspace()
     cq.mode = cq.rx->mode = ft8::Mode::FT4;
     page->updateFt({{cq}, {}});
     QCOMPARE(table->rowCount(), 1);
+    ft8::Event uploadFailed(ft8::Event::Type::QrzError);
+    uploadFailed.mode = ft8::Mode::FT8;
+    uploadFailed.detail = "QRZ upload fixture error";
+    ft8::Event uploadSucceeded(ft8::Event::Type::QrzUploaded);
+    uploadSucceeded.mode = ft8::Mode::FT4;
+    uploadSucceeded.detail = "QRZ upload fixture success";
+    ft8::Event invalidKey(ft8::Event::Type::QrzInvalidKey);
+    invalidKey.mode = ft8::Mode::FT8;
+    const auto events = FtUpdate{{uploadFailed, uploadSucceeded, invalidKey}, {}};
+    const auto initialActivity = activity->toPlainText();
+    page->updateFt(events);
+    QCOMPARE(activity->toPlainText(), initialActivity);
+
+    QSettings{}.setValue(settings::qrzApiKey, QStringLiteral("fixture-key"));
+    page->updateFt(events);
+    QVERIFY(!activity->toPlainText().contains(QStringLiteral("QRZ upload fixture error")));
+    QVERIFY(activity->toPlainText().contains(QStringLiteral("QRZ upload fixture success")));
+    QVERIFY(activity->toPlainText().contains(FtPage::tr("QRZ: Ungültiger Logbook-API-Schlüssel.")));
+    QSettings{}.remove(settings::qrzApiKey);
     const auto screenshots = qEnvironmentVariable("KMDIGI_TEST_SCREENSHOTS");
     if (!screenshots.isEmpty()) {
         QVERIFY(window.grab().save(screenshots + QStringLiteral("/ft4-8.png")));
@@ -2450,6 +2485,46 @@ void Integration::ftFrequencySelection()
     QCOMPARE(reopenedDial->currentData().toLongLong(), qint64(2400040000));
 }
 
+void Integration::ftSendStatus()
+{
+    FtPage page(nullptr);
+    page.show();
+    auto* label = page.findChild<QLabel*>(QStringLiteral("ftTxStatus"));
+    QVERIFY(label);
+
+    ft8::TxStatus cq;
+    cq.state = ft8::State::CallingCQ;
+    cq.timing = ft8::TxTiming{ft8::Time(std::chrono::hours(12)), true};
+    cq.message = std::make_shared<const ft8::Message>(ft8::parse_message("CQ K1ABC FN42"));
+    page.updateFt({{}, cq});
+    QVERIFY(label->isVisible());
+    QVERIFY(label->text().contains(QStringLiteral("Nächster TX-Slot: 12:00:00 UTC")));
+    QVERIFY(label->text().contains(QStringLiteral("CQ K1ABC FN42")));
+    QVERIFY(label->text().contains(QStringLiteral("Erstversuch")));
+
+    ft8::TxStatus directed = cq;
+    directed.state = ft8::State::WaitingForAcknowledgment;
+    directed.peer = "W9XYZ";
+    directed.message = std::make_shared<const ft8::Message>(ft8::parse_message("<W9XYZ> K1ABC R-10"));
+    directed.repetition = 2;
+    directed.timing->planned = false;
+    page.updateFt({{}, directed});
+    QVERIFY(label->text().contains(QStringLiteral("Bestätigung erwartet")));
+    QVERIFY(label->text().contains(QStringLiteral("Ziel W9XYZ")));
+    QVERIFY(label->text().contains(QStringLiteral("2. Wiederholung")));
+    QVERIFY(label->text().contains(QStringLiteral("Frühester TX-Slot: 12:00:00 UTC")));
+    QVERIFY(label->text().contains(QStringLiteral("Bei ausbleibender Antwort · <W9XYZ> K1ABC R-10")));
+    QCOMPARE(label->textFormat(), Qt::PlainText);
+
+    directed.timing.reset();
+    directed.transmitting = true;
+    page.updateFt({{}, directed});
+    QVERIFY(label->text().startsWith(QStringLiteral("Sendet")));
+    QVERIFY(!label->text().contains(QStringLiteral("TX-Slot")));
+    page.updateFt({{}, ft8::TxStatus{}});
+    QCOMPARE(label->text(), QStringLiteral("Empfang"));
+}
+
 void Integration::ftTransmitWithoutArming()
 {
     AudioInterface audio(nullptr);
@@ -2477,6 +2552,41 @@ void Integration::ftTransmitWithoutArming()
     modem.disable();
 }
 
+void Integration::ftQrzKeyChange()
+{
+    AudioInterface audio(nullptr);
+    FtModem modem(audio, {QStringLiteral("K1ABC"), QStringLiteral("FN42"), 1500});
+    bool armed = false;
+    bool started = false;
+    auto automatic = ft8::AutoMode::Off;
+    connect(&modem, &FtModem::updated, this, [&](const FtUpdate& update) {
+        for (const auto& event : update.events) {
+            if (event.type == ft8::Event::Type::StateChanged) {
+                started = true;
+                armed = event.armed;
+                automatic = event.automatic;
+            }
+        }
+    });
+    modem.enable({0, 0, 1, int(ft8::Mode::FT8)});
+    QTRY_VERIFY(started);
+
+    ft8::Command answer(ft8::Command::Type::SetAuto);
+    answer.automatic = ft8::AutoMode::AnswerCQ;
+    modem.command(answer);
+    QTRY_VERIFY(armed && automatic == ft8::AutoMode::AnswerCQ);
+    modem.setQrzApiKey(QStringLiteral("fixture-qrz-key"));
+    QTest::qWait(50);
+    QCOMPARE(automatic, ft8::AutoMode::AnswerCQ);
+
+    // Applying a change replaces libft8's receiver, which starts unarmed.
+    modem.stopTransmit();
+    QTRY_VERIFY(!armed && automatic == ft8::AutoMode::Off);
+    modem.command(answer);
+    QTRY_VERIFY(armed && automatic == ft8::AutoMode::AnswerCQ);
+    modem.disable();
+}
+
 void Integration::setupDialog()
 {
     QTemporaryDir config;
@@ -2485,7 +2595,7 @@ void Integration::setupDialog()
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
     disableAudioForLayoutTest();
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     const auto* menu = window.findChild<QMenu*>(QStringLiteral("setupMenu"));
     QVERIFY(menu);
@@ -2501,13 +2611,26 @@ void Integration::setupDialog()
     auto* cancel = buttons->button(QDialogButtonBox::Cancel);
     QVERIFY(ok && cancel);
     selectSetupTab(*dialog, *key);
+    auto* reveal = key->findChild<QAction*>(QStringLiteral("setupRevealQrzKey"));
+    auto* capture = dialog->findChild<QComboBox*>(QStringLiteral("setupCapture"));
+    QVERIFY(reveal && capture && !reveal->icon().isNull());
     QCOMPARE(key->echoMode(), QLineEdit::Password);
     QVERIFY(key->isVisible());
-    QVERIFY(key->text().isEmpty());
+    QVERIFY(key->text().isEmpty() && !reveal->isEnabled());
 
     const auto fixtureKey = QStringLiteral("fixture-qrz-key");
     key->setText(fixtureKey);
     QVERIFY(key->displayText() != fixtureKey);
+    QVERIFY(reveal->isEnabled());
+    reveal->trigger();
+    QCOMPARE(key->displayText(), fixtureKey);
+    QTRY_COMPARE_WITH_TIMEOUT(key->echoMode(), QLineEdit::Password, 6500);
+    reveal->trigger();
+    selectSetupTab(*dialog, *capture);
+    QCOMPARE(key->echoMode(), QLineEdit::Password);
+    selectSetupTab(*dialog, *key);
+    reveal->trigger();
+    QCOMPARE(key->displayText(), fixtureKey);
     QVERIFY(QSettings{}.value(settings::qrzApiKey).toString().isEmpty());
     ok->click();
     QVERIFY(!dialog->isVisible());
@@ -2515,6 +2638,7 @@ void Integration::setupDialog()
 
     QCOMPARE(openSetupDialog(window), dialog);
     QCOMPARE(key->text(), fixtureKey);
+    QCOMPARE(key->echoMode(), QLineEdit::Password);
     key->setText(QStringLiteral("cancelled-key"));
     cancel->click();
     QVERIFY(!dialog->isVisible());
@@ -2527,7 +2651,238 @@ void Integration::setupDialog()
     QVERIFY(!QSettings{}.contains(settings::qrzApiKey));
     QCOMPARE(openSetupDialog(window), dialog);
     QVERIFY(key->text().isEmpty());
+
+    auto* ports = dialog->findChild<QComboBox*>(QStringLiteral("setupRigDevice"));
+    auto* refreshPorts = dialog->findChild<QPushButton*>(QStringLiteral("setupRigRefreshPorts"));
+    QVERIFY(ports && refreshPorts && ports->isEditable());
+    selectSetupTab(*dialog, *ports);
+    QVERIFY(ports->currentText().isEmpty());
+    const auto customPort = QStringLiteral("192.0.2.1:50001");
+    ports->setEditText(customPort);
+    refreshPorts->click();
+    QCOMPARE(ports->currentText(), customPort);
+    ok->click();
+    QCOMPARE(settings::loadRig(QSettings{}).device, customPort);
+    QCOMPARE(openSetupDialog(window), dialog);
+    QCOMPARE(ports->currentText(), customPort);
     cancel->click();
+}
+
+void Integration::rigctldBandSelection()
+{
+    const auto program = QStandardPaths::findExecutable(rigctldProgram({}));
+    if (program.isEmpty()) QSKIP("Install Hamlib rigctld for the CAT integration test.");
+
+    QTemporaryDir config;
+    QVERIFY(config.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    disableAudioForLayoutTest();
+    QSettings{}.setValue(settings::mode, QStringLiteral("ft4-8"));
+
+    MainWindow window(sdrSink_.localPort());
+    window.show();
+    auto* dialog = openSetupDialog(window);
+    QVERIFY(dialog);
+    auto* enabled = dialog->findChild<QCheckBox*>(QStringLiteral("setupRigEnabled"));
+    auto* ptt = dialog->findChild<QCheckBox*>(QStringLiteral("setupRigPtt"));
+    auto* models = dialog->findChild<QComboBox*>(QStringLiteral("setupRigModel"));
+    auto* dataMode = dialog->findChild<QComboBox*>(QStringLiteral("setupRigMode"));
+    auto* qo100Hz = dialog->findChild<QLineEdit*>(QStringLiteral("setupRigQo100Hz"));
+    auto* buttons = dialog->findChild<QDialogButtonBox*>();
+    auto* dial = window.findChild<QComboBox*>(QStringLiteral("ftDialFrequency"));
+    auto* readback = window.findChild<QLabel*>(QStringLiteral("rigStatus"));
+    QVERIFY(enabled && ptt && models && dataMode && qo100Hz && buttons && dial && readback);
+
+    selectSetupTab(*dialog, *models);
+    QTRY_VERIFY(models->findData(1) > 0);
+    QVERIFY(models->findData(3081) > 0);
+    QVERIFY(!ptt->isEnabled());
+    enabled->setChecked(true);
+    QVERIFY(ptt->isEnabled());
+    ptt->setChecked(true);
+    models->setCurrentIndex(models->findData(1));
+    QVERIFY(QMetaObject::invokeMethod(models, "activated", Q_ARG(int, models->currentIndex())));
+    buttons->button(QDialogButtonBox::Ok)->click();
+    QVERIFY(!dialog->isVisible());
+    QCOMPARE(settings::loadRig(QSettings{}).model, 1);
+    QVERIFY(settings::loadRig(QSettings{}).catPtt);
+    QTRY_VERIFY(readback->text().contains(QStringLiteral(" Hz")));
+
+    const auto selectBand = [dial](qint64 hz) {
+        const auto index = dial->findData(hz);
+        QVERIFY(index > 0);
+        dial->setCurrentIndex(index);
+        QVERIFY(QMetaObject::invokeMethod(dial, "activated", Q_ARG(int, index)));
+    };
+    const auto shows = [readback](qint64 hz, const QString& mode) {
+        return readback->text().contains(QLocale().toString(hz) + QStringLiteral(" Hz")) &&
+            readback->text().endsWith(QStringLiteral(" · ") + mode);
+    };
+    selectBand(14074000);
+    QTRY_VERIFY(shows(14074000, QStringLiteral("PKTUSB")));
+
+    selectBand(2400040000);
+    QTRY_VERIFY(window.statusBar()->currentMessage().contains(QStringLiteral("QO-100")));
+    QVERIFY(shows(14074000, QStringLiteral("PKTUSB")));
+
+    QCOMPARE(openSetupDialog(window), dialog);
+    dataMode->setCurrentIndex(dataMode->findData(false));
+    qo100Hz->setText(QStringLiteral("739540000"));
+    buttons->button(QDialogButtonBox::Ok)->click();
+    QVERIFY(!dialog->isVisible());
+    QVERIFY(!settings::loadRig(QSettings{}).dataMode);
+    selectBand(2400040000);
+    QTRY_VERIFY(shows(739540000, QStringLiteral("USB")));
+
+    QCOMPARE(openSetupDialog(window), dialog);
+    enabled->setChecked(false);
+    buttons->button(QDialogButtonBox::Ok)->click();
+    QTRY_VERIFY(!readback->isVisible());
+}
+
+void Integration::rigctldStartupFrequency()
+{
+    const auto program = QStandardPaths::findExecutable(rigctldProgram({}));
+    if (program.isEmpty()) QSKIP("Install Hamlib rigctld for the CAT integration test.");
+
+    QUdpSocket receiver;
+    QVERIFY2(bindLoopback(receiver), qPrintable(receiver.errorString()));
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    disableAudioForLayoutTest();
+    QSettings config;
+    config.setValue(settings::mode, QStringLiteral("rtty"));
+    config.setValue(QStringLiteral("ft4-8/mode"), int(ft8::Mode::FT4));
+    config.setValue(QStringLiteral("ft4-8/ft4DialHz"), qint64(2400040000));
+    config.setValue(QStringLiteral("ft4-8/ft8DialHz"), qint64(14074000));
+    settings::saveRig(config, {.enabled = true, .executable = program, .model = 1,
+                              .dataMode = false, .qo100Hz = 739540000});
+    config.sync();
+
+    MainWindow window(receiver.localPort());
+    auto* readback = window.findChild<QLabel*>(QStringLiteral("rigStatus"));
+    QVERIFY(readback);
+    QTRY_VERIFY(receiver.hasPendingDatagrams());
+    const auto document = QJsonDocument::fromJson(receiver.receiveDatagram().data());
+    QCOMPARE(document.object(), QJsonObject({{QStringLiteral("frequency_hz"), 10489540000.0}}));
+    const auto frequency = QLocale().toString(qint64(739540000)) + QStringLiteral(" Hz");
+    QTRY_VERIFY(readback->text().contains(frequency) && readback->text().endsWith(QStringLiteral(" · USB")));
+    QVERIFY(!receiver.hasPendingDatagrams());
+}
+
+void Integration::rigctldPtt()
+{
+    const auto program = QStandardPaths::findExecutable(rigctldProgram({}));
+    if (program.isEmpty()) QSKIP("Install Hamlib rigctld for the CAT PTT integration test.");
+
+    RigControl rig(nullptr);
+    rig.configure({.enabled = true, .executable = program, .model = 1, .catPtt = true});
+    std::optional<bool> reply;
+    bool sentBeforeReply = false;
+    const auto report = [&](bool ok) { reply = ok; };
+    rig.setPtt(true, report, std::chrono::system_clock::now() + std::chrono::seconds(5), [&] {
+        sentBeforeReply = !reply.has_value();
+    });
+    QTRY_VERIFY(reply.has_value());
+    QVERIFY(*reply);
+    QVERIFY(sentBeforeReply);
+    QVERIFY(rig.pttMayBeOn());
+
+    reply.reset();
+    rig.setPtt(false, report);
+    QTRY_VERIFY(reply.has_value());
+    QVERIFY(*reply);
+    QVERIFY(!rig.pttMayBeOn());
+
+    reply.reset();
+    rig.setPtt(true, report, std::chrono::system_clock::now() - std::chrono::seconds(1));
+    QTRY_VERIFY(reply.has_value());
+    QVERIFY(!*reply);
+    QVERIFY(!rig.pttMayBeOn());
+}
+
+void Integration::sdrUdpFrequency()
+{
+    QUdpSocket receiver;
+    QVERIFY2(bindLoopback(receiver), qPrintable(receiver.errorString()));
+    QTemporaryDir config;
+    QVERIFY(config.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    disableAudioForLayoutTest();
+    QSettings{}.setValue(settings::mode, QStringLiteral("ft4-8"));
+    QSettings{}.setValue(QStringLiteral("transceiver/sdrUdpPort"), 0);
+    QSettings{}.setValue(QStringLiteral("ft4-8/ft8DialHz"), qint64(7074000));
+
+    MainWindow window(receiver.localPort());
+    window.show();
+    auto* dialog = openSetupDialog(window);
+    QVERIFY(dialog);
+    QVERIFY(!dialog->findChild<QSpinBox*>(QStringLiteral("setupSdrUdpPort")));
+    dialog->reject();
+    auto* dial = window.findChild<QComboBox*>(QStringLiteral("ftDialFrequency"));
+    QVERIFY(dial);
+
+    const auto choose = [dial](qint64 hz) {
+        const auto index = dial->findData(hz);
+        QVERIFY(index > 0);
+        dial->setCurrentIndex(index);
+        QVERIFY(QMetaObject::invokeMethod(dial, "activated", Q_ARG(int, index)));
+    };
+    const auto checkPacket = [&](qint64 hz) {
+        QTRY_VERIFY(receiver.hasPendingDatagrams());
+        const auto packet = receiver.receiveDatagram();
+        QCOMPARE(packet.senderAddress(), QHostAddress(QHostAddress::LocalHost));
+        const auto document = QJsonDocument::fromJson(packet.data());
+        QVERIFY(document.isObject());
+        QCOMPARE(document.object(), QJsonObject({{QStringLiteral("frequency_hz"), double(hz)}}));
+    };
+    checkPacket(7074000);
+    choose(144174000);
+    checkPacket(144174000);
+    choose(2400040000);
+    checkPacket(10489540000);
+}
+
+void Integration::liveSdrUdpPtt()
+{
+    const auto playback = qEnvironmentVariable("KMDIGI_TEST_PLAYBACK");
+    if (playback.isEmpty()) QSKIP("Set KMDIGI_TEST_PLAYBACK for the SDR UDP playback test.");
+
+    QUdpSocket receiver;
+    QVERIFY2(bindLoopback(receiver), qPrintable(receiver.errorString()));
+    Radio radio(receiver.localPort());
+    QSignalSpy state(&radio, &Radio::stateChanged);
+    auto stop = qScopeGuard([&radio] { radio.shutdown(); });
+    const auto rtty = QStringLiteral("rtty");
+    radio.selectMode(rtty, false);
+    radio.startAudio(disabledDeviceKey, deviceNamePrefix + playback);
+    QTRY_VERIFY(!state.isEmpty() && state.last().at(3).toBool());
+
+    const auto checkPtt = [&](bool on) {
+        QTRY_VERIFY(receiver.hasPendingDatagrams());
+        const auto document = QJsonDocument::fromJson(receiver.receiveDatagram().data());
+        QVERIFY(document.isObject());
+        QCOMPARE(document.object(), QJsonObject({{QStringLiteral("ptt"), on}}));
+    };
+    radio.startTransmit(rtty, {}, 0);
+    checkPtt(true);
+    radio.sendText(rtty, "TEST TEST");
+    QTest::qWait(200);
+    QVERIFY(!receiver.hasPendingDatagrams());
+
+    radio.stopTransmit(rtty);
+    checkPtt(false);
+
+    radio.startTransmit(rtty, {}, 0);
+    checkPtt(true);
+    radio.shutdown();
+    stop.dismiss();
+    checkPtt(false);
+    QVERIFY(!receiver.hasPendingDatagrams());
 }
 
 void Integration::languageSelection()
@@ -2552,7 +2907,7 @@ void Integration::languageSelection()
     const QLocale previousLocale;
     const auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(previousLocale); });
     {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         window.show();
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
         auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
@@ -2659,7 +3014,7 @@ void Integration::languageSelection()
         QTRY_COMPARE(sstvSend->text(), QStringLiteral("Transmit"));
     }
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     auto* dialog = openSetupDialog(window);
     QVERIFY(dialog);
@@ -2741,7 +3096,7 @@ void Integration::preferences()
         previous.setValue(QStringLiteral("txLevel"), 39);
     }
     {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         window.show();
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
         auto* txLevel = window.findChild<QSlider*>(QStringLiteral("txLevel"));
@@ -2786,7 +3141,7 @@ void Integration::preferences()
         high->setValue(-31);
     }
     {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         QCOMPARE(window.findChild<QComboBox*>(QStringLiteral("modulSelector"))->currentData().toString(),
                  QStringLiteral("kgstv"));
         QCOMPARE(window.findChild<QSlider*>(QStringLiteral("txLevel"))->value(), 100);
@@ -2811,7 +3166,7 @@ void Integration::preferences()
         const auto rxMode = int(kmkgstv::Mode::msk);
         invalid.setValue(QStringLiteral("waterfall/ranges/kgstv/%1").arg(rxMode), QVariantList{-20, -25});
     }
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     QVERIFY(window.findChild<QLineEdit*>(QStringLiteral("kgstvCallsign"))->text().isEmpty());
     QCOMPARE(window.findChild<QComboBox*>(QStringLiteral("kgstvTxModulation"))->currentData().toInt(),
              int(kmkgstv::Mode::msk));
@@ -2851,7 +3206,7 @@ void Integration::waterfallRanges()
         {QStringLiteral("kgstv"), int(kmhsmodem::Mode::qpsk4410), -95, -37},
     };
     for (const bool restore : {false, true}) {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
         auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
         auto* modulation = window.findChild<QComboBox*>(QStringLiteral("kgstvModulation"));
@@ -2980,7 +3335,7 @@ void Integration::receivedImages()
     QVERIFY(!dataPath.isEmpty() && !QFileInfo::exists(dataPath));
     const auto cleanup = qScopeGuard([&] { QDir(dataPath).removeRecursively(); });
     disableAudioForLayoutTest();
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     auto* action = window.findChild<QAction*>(QStringLiteral("openReceivedImages"));
     auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
     auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
@@ -3068,7 +3423,7 @@ void Integration::textOverlay()
 
     QString output;
     {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         window.show();
         auto* action = window.findChild<QAction*>(QStringLiteral("editTextOverlay"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
@@ -3227,7 +3582,7 @@ void Integration::overlayPresets()
     };
     QPointF savedPosition;
     {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         auto* action = window.findChild<QAction*>(QStringLiteral("editTextOverlay"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
         auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
@@ -3304,7 +3659,7 @@ void Integration::overlayPresets()
         QCOMPARE(image->file(), path);
     }
     {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         auto* action = window.findChild<QAction*>(QStringLiteral("editTextOverlay"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
         auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
@@ -3379,7 +3734,7 @@ void Integration::savedHsmodemAudioStartup()
     QVERIFY(legacyControlPort.bind(QHostAddress::LocalHost, kmhsmodem::wire::controlPort,
                                    QUdpSocket::DontShareAddress));
     if (live) {
-        MainWindow window;
+        MainWindow window(sdrSink_.localPort());
         window.show();
         auto* status = window.findChild<QLabel*>(QStringLiteral("radioStatus"));
         auto* modulation = window.findChild<QComboBox*>(QStringLiteral("kgstvModulation"));
@@ -3396,7 +3751,7 @@ void Integration::savedHsmodemAudioStartup()
         QVERIFY(blockedPlayback.bind(QHostAddress::LocalHost, kmaudio::wire::defaultPlaybackPort,
                                      QUdpSocket::DontShareAddress));
     }
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     auto* status = window.findChild<QLabel*>(QStringLiteral("radioStatus"));
     QVERIFY(status);
@@ -3470,7 +3825,7 @@ void Integration::replayWavWithoutAudioDevices()
         QCOMPARE(out.status(), QDataStream::Ok);
     }
 
-    Radio radio;
+    Radio radio(sdrSink_.localPort());
     QByteArray decoded;
     bool replayEnded = false;
     const auto rtty = QStringLiteral("rtty");
@@ -3527,7 +3882,7 @@ void Integration::liveAudio()
     QUdpSocket legacyControlPort;
     QVERIFY(legacyControlPort.bind(QHostAddress::LocalHost, kmhsmodem::wire::controlPort,
                                    QUdpSocket::DontShareAddress));
-    Radio radio;
+    Radio radio(sdrSink_.localPort());
     QSignalSpy status(&radio, &Radio::statusChanged);
     QSignalSpy state(&radio, &Radio::stateChanged);
     QSignalSpy spectrum(&radio, &Radio::spectrumReady);
@@ -3669,7 +4024,7 @@ void Integration::liveWaterfallId()
     image.fill(QColor(190, 48, 78));
     QVERIFY(image.save(path));
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     auto* sstvSend = window.findChild<QPushButton*>(QStringLiteral("sendButton"));
     auto* kgstvSend = window.findChild<QPushButton*>(QStringLiteral("kgstvSendButton"));
@@ -3787,7 +4142,7 @@ void Integration::liveRxGain()
     settings.setValue(QStringLiteral("audio/playback"), deviceNamePrefix + playback);
     settings.sync();
 
-    MainWindow window;
+    MainWindow window(sdrSink_.localPort());
     window.show();
     auto* gain = window.findChild<QSlider*>(QStringLiteral("rxLevel"));
     QVERIFY(gain);

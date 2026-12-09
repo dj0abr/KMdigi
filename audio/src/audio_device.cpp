@@ -68,53 +68,6 @@ const ma_device_id* AudioContext::nativeId(DeviceId id, ma_device_type direction
     return &ids[static_cast<std::size_t>(id - 1)];
 }
 
-void SampleQueue::prepare(std::uint32_t minimumCapacity)
-{
-    std::uint32_t capacity = 1;
-    while (capacity < minimumCapacity) {
-        capacity *= 2;
-    }
-    samples_.resize(capacity);
-    mask_ = capacity - 1;
-}
-
-std::uint32_t SampleQueue::size() const noexcept
-{
-    return write_.load(std::memory_order_acquire) - read_.load(std::memory_order_acquire);
-}
-
-std::uint32_t SampleQueue::push(const float* source, std::uint32_t count) noexcept
-{
-    const auto write = write_.load(std::memory_order_relaxed);
-    const auto read = read_.load(std::memory_order_acquire);
-    count = std::min(count, mask_ + 1 - (write - read));
-    const auto offset = write & mask_;
-    const auto first = std::min(count, mask_ + 1 - offset);
-    std::copy_n(source, first, samples_.data() + offset);
-    std::copy_n(source + first, count - first, samples_.data());
-    write_.store(write + count, std::memory_order_release);
-    return write + count;
-}
-
-void SampleQueue::discard() noexcept
-{
-    read_.store(write_.load(std::memory_order_acquire), std::memory_order_release);
-}
-
-std::uint32_t SampleQueue::pop(float* destination, std::uint32_t count, std::uint32_t* firstFrame) noexcept
-{
-    const auto read = read_.load(std::memory_order_relaxed);
-    const auto write = write_.load(std::memory_order_acquire);
-    if (firstFrame) *firstFrame = read;
-    count = std::min(count, write - read);
-    const auto offset = read & mask_;
-    const auto first = std::min(count, mask_ + 1 - offset);
-    std::copy_n(samples_.data() + offset, first, destination);
-    std::copy_n(samples_.data(), count - first, destination + first);
-    read_.store(read + count, std::memory_order_release);
-    return count;
-}
-
 AudioDevice::AudioDevice(AudioContext& context, ma_device_type direction, DeviceId id,
                          ScheduledOutput* scheduled, const std::atomic<int>* gain)
     : scheduled_(scheduled), gain_(gain)
@@ -146,7 +99,8 @@ AudioDevice::AudioDevice(AudioContext& context, ma_device_type direction, Device
         if (rate == 0 || rate > 768'000) {
             throw std::runtime_error("Unsupported audio device sample rate");
         }
-        queue_.prepare(std::max(rate / 2, std::uint32_t{1024}));
+        queue_.prepare(std::max(rate / 2, std::uint32_t{1024}),
+                       direction == ma_device_type_capture ? rate : 0);
         prefill_ = rate * 60 / 1000;
     } catch (...) {
         ma_device_uninit(&device_);
@@ -170,7 +124,7 @@ void AudioDevice::transfer(ma_device* device, void* output, const void* input,
 {
     auto& self = *static_cast<AudioDevice*>(device->pUserData);
     if (input) {
-        self.capture(static_cast<const float*>(input), count);
+        self.queue_.push(static_cast<const float*>(input), count, std::chrono::system_clock::now());
     }
     if (output) {
         self.play(static_cast<float*>(output), count);
@@ -185,53 +139,46 @@ void AudioDevice::notify(const ma_device_notification* event) noexcept
     }
 }
 
-void AudioDevice::capture(const float* input, ma_uint32 count) noexcept
+bool AudioDevice::playbackPending() const noexcept
 {
-    const auto now = std::chrono::system_clock::now();
-    captureVersion_.fetch_add(1, std::memory_order_acq_rel);
-    const auto previous = capturedFrames_.load(std::memory_order_relaxed);
-    const auto next = queue_.push(input, count);
-    const auto accepted = next - previous;
-    const auto end = now - framesToTime(count - accepted, sampleRate());
-    capturedFrames_.store(next, std::memory_order_relaxed);
-    captureNanos_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            end.time_since_epoch()).count(), std::memory_order_relaxed);
-    captureVersion_.fetch_add(1, std::memory_order_release);
-}
-
-AudioTime AudioDevice::captureTime(std::uint32_t frame) const noexcept
-{
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        const auto version = captureVersion_.load(std::memory_order_acquire);
-        if (version & 1) continue;
-        const auto end = capturedFrames_.load(std::memory_order_relaxed);
-        const auto nanos = captureNanos_.load(std::memory_order_relaxed);
-        if (nanos != 0 && version == captureVersion_.load(std::memory_order_acquire)) {
-            const auto time = AudioTime(std::chrono::duration_cast<AudioTime::duration>(
-                std::chrono::nanoseconds(nanos)));
-            return time + framesToTime(static_cast<std::int32_t>(frame - end), sampleRate());
-        }
-    }
-    return {};
+    // A callback that has just emptied the queue publishes its deadline before clearing rendering_.
+    return queue_.size() != 0 || rendering_.load() ||
+        outputEnd_.load() > std::chrono::steady_clock::now().time_since_epoch().count();
 }
 
 void AudioDevice::play(float* output, ma_uint32 count) noexcept
 {
+    rendering_.store(true);
+    ma_uint32 rendered = 0;
     if (scheduled_ && scheduled_->enabled.load(std::memory_order_relaxed)) {
         queue_.discard();
         primed_ = false;
         // The callback fills the next device period. Backend latency is an estimate.
         const auto first = std::chrono::system_clock::now() +
             framesToTime(device_.playback.internalPeriodSizeInFrames, sampleRate());
-        scheduled_->render(output, count, sampleRate(), first, gain_->load(std::memory_order_relaxed));
-        return;
+        rendered = scheduled_->render(output, count, sampleRate(), first, gain_->load(std::memory_order_relaxed));
+    } else {
+        if (!primed_) {
+            primed_ = draining_.load(std::memory_order_relaxed) || queue_.size() >= std::max(prefill_, count);
+        }
+        rendered = primed_ ? queue_.pop(output, count) : 0;
+        primed_ = primed_ && rendered == count;
+        std::fill(output + rendered, output + count, 0.0f);
     }
-    if (!primed_) {
-        primed_ = queue_.size() >= std::max(prefill_, count);
+
+    if (rendered) {
+        // Allow a full backend buffer plus the rendered part of this callback to reach the output.
+        const auto& playback = device_.playback;
+        const auto buffer = static_cast<std::int64_t>(playback.internalPeriodSizeInFrames)
+            * std::max(1u, playback.internalPeriods);
+        const auto rate = playback.internalSampleRate ? playback.internalSampleRate : sampleRate();
+        const auto end = std::chrono::steady_clock::now() +
+            framesToTime(buffer, rate) + framesToTime(rendered, sampleRate());
+        const auto ticks = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            end.time_since_epoch()).count();
+        outputEnd_.store(std::max(outputEnd_.load(std::memory_order_relaxed), ticks));
     }
-    const auto read = primed_ ? queue_.pop(output, count) : 0;
-    primed_ = primed_ && read == count;
-    std::fill(output + read, output + count, 0.0f);
+    rendering_.store(false);
 }
 
 } // namespace kmaudio::detail

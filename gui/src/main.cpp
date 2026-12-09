@@ -12,7 +12,7 @@ int main(int argc, char** argv)
     QCoreApplication::setApplicationName(QStringLiteral("KMdigi"));
     kmdigi::applyDarkTheme();
 
-    kmdigi::MainWindow window;
+    kmdigi::MainWindow window(kmdigi::Radio::defaultSdrUdpPort);
     window.show();
     return app.exec();
 }

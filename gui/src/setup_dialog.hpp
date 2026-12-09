@@ -1,5 +1,7 @@
 #pragma once
 
+#include "settings.hpp"
+
 #include <QDialog>
 #include <QStringList>
 
@@ -12,6 +14,8 @@ class QTabWidget;
 
 namespace kmdigi {
 
+class RigSetup;
+
 struct SetupValues {
     QString captureKey;
     QString playbackKey;
@@ -21,6 +25,7 @@ struct SetupValues {
     double longitude = 0;
     double altitudeM = 0;
     bool spectrumAveraging = false;
+    RigSettings rig;
 };
 
 class SetupDialog final : public QDialog {
@@ -58,6 +63,7 @@ private:
     QComboBox* language_;
     QCheckBox* averaging_;
     QLineEdit* qrzApiKey_;
+    RigSetup* rig_;
     QStringList captureNames_;
     QStringList playbackNames_;
 };

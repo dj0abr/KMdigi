@@ -4,11 +4,14 @@
 #include "ft4_8.hpp"
 #include "language.hpp"
 #include "modes.hpp"
+#include "rig_control.hpp"
+#include "udp_rxtx.hpp"
 
 #include <QHash>
 
 #include <functional>
 
+class QJsonObject;
 class QTemporaryDir;
 
 namespace kmdigi {
@@ -17,12 +20,18 @@ class Radio final : public QObject {
     Q_OBJECT
 
 public:
-    explicit Radio(QObject* parent = nullptr);
+    static constexpr quint16 defaultSdrUdpPort = 37028;
+
+    explicit Radio(quint16 sdrUdpPort, QObject* parent = nullptr);
     void startTransmit(const QString& modeId, const QString& file, int mode,
                        const QString& callsign = QString(),
                        std::shared_ptr<const QTemporaryDir> imageDirectory = {}, bool announce = false);
 
     void ftCommand(const ft8::Command& command);
+    RigControl* rigControl() { return &rig_; }
+    void configureRig(const RigSettings& settings);
+    void restoreDialFrequency();
+    void setDialFrequency(qint64 txHz, qint64 rxHz);
 
 public slots:
     void selectMode(const QString& id, bool averaging);
@@ -57,8 +66,21 @@ signals:
     void payloadReceived(const QString& modeId, const QByteArray& bytes);
     void spectrumReady(const QVector<float>& spectrum, const QVector<float>& waterfall);
     void ftUpdated(const kmdigi::FtUpdate& update);
+    void pttReleased();
 
 private:
+    friend class FtModem;
+
+    enum class PttPhase { idle, requesting, keyed, draining, releasing };
+    bool sendSdr(const QJsonObject& message);
+    bool sendPendingSdrFrequency();
+    void keyPtt(RigControl::PttReply ready, RigControl::Time latest = {});
+    void pttSent();
+    void pttOnReply(bool ok);
+    void stopOnPttFailure();
+    void finishPtt();
+    void checkPttDrain();
+    void releasePtt(bool retry = true);
     void enumerateDevices();
     void startAudioSession(const QString& captureKey, const QString& playbackKey, bool replay = false);
     UiText stopAudioSession();
@@ -70,11 +92,25 @@ private:
     void handleModemEvent(const QByteArray& packet);
     void startTransmission(const QString& modeId, std::function<void(Modem&)> start,
                            std::shared_ptr<const QTemporaryDir> imageDirectory = {}, const QString& idText = {});
+    void beginTransmission(std::function<void(Modem&)> start, const QString& idText);
     void startModemTransmission(const std::function<void(Modem&)>& start);
     void handleWaterfallIdEvent(const QByteArray& packet);
     void clearWaterfallId();
 
     AudioInterface audio_;
+    RigControl rig_;
+    UdpRxTx sdrUdp_;
+    const quint16 sdrUdpPort_;
+    qint64 pendingSdrHz_ = 0;
+    bool sdrPttOn_ = false;
+    QTimer pttDrain_;
+    QElapsedTimer pttDrainElapsed_;
+    RigControl::PttReply pttReady_;
+    std::optional<RigSettings> nextRigSettings_;
+    PttPhase pttPhase_ = PttPhase::idle;
+    bool pttOnReplyPending_ = false;
+    bool slotPtt_ = false;
+    bool shuttingDown_ = false;
     std::unique_ptr<Modem> modem_;
     std::unique_ptr<Modem> waterfallId_;
     std::function<void(Modem&)> startAfterWaterfallId_;

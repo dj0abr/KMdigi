@@ -85,17 +85,22 @@ public:
               SpectrumConfiguration configuration, const TimedCapture& timedCapture)
     {
         socket_.send(pcm, bytes);
-        if (timedCapture && firstSample != AudioTime{}) {
-            std::array<std::int16_t, capturePacketSamples> samples;
-            for (int i = 0; i < bytes / 2; ++i) {
-                const int bits = pcm[2 * i] | (pcm[2 * i + 1] << 8);
-                samples[i] = static_cast<std::int16_t>(bits < 32768 ? bits : bits - 65536);
-            }
-            timedCapture(firstSample, samples.data(), bytes / 2);
-        }
+        sendTimed(pcm, bytes, firstSample, timedCapture);
         if (spectrumOutput_) {
             sendSpectrum(pcm, bytes, configuration);
         }
+    }
+
+    static void sendTimed(const std::uint8_t* pcm, int bytes, AudioTime firstSample,
+                          const TimedCapture& timedCapture)
+    {
+        if (!timedCapture || firstSample == AudioTime{} || bytes == 0) return;
+        std::array<std::int16_t, capturePacketSamples> samples;
+        for (int i = 0; i < bytes / 2; ++i) {
+            const int bits = pcm[2 * i] | (pcm[2 * i + 1] << 8);
+            samples[i] = static_cast<std::int16_t>(bits < 32768 ? bits : bits - 65536);
+        }
+        timedCapture(firstSample, samples.data(), bytes / 2);
     }
 
 private:
@@ -153,23 +158,31 @@ public:
     const char* name() const noexcept { return device_.captureName(); }
 
     template<class Send>
-    void process(const std::atomic<int>& transmitLevel, bool timedCapture, const Send& send)
+    void process(const std::atomic<int>& transmitLevel, const TimedCapture& timedCapture, const Send& send)
     {
-        if (!timedCapture) timedEpoch_ = {};
+        if (!timedCapture) {
+            timedEpoch_ = {};
+            packetTime_ = {};
+        }
         for (int block = 0; block < 4; ++block) {
-            std::uint32_t firstFrame = 0;
-            const auto size = device_.queue().pop(input_.data(), input_.size(), &firstFrame);
+            detail::SampleQueue::CaptureTiming timing;
+            const auto size = device_.queue().pop(input_.data(), input_.size(), timedCapture ? &timing : nullptr);
             if (size == 0) {
                 return;
             }
+            if (timing.discontinuity) {
+                checkLiquid(resamp_rrrf_reset(resampler_.get()), "Reset capture resampler after an overrun");
+            }
+            if (timedCapture) updateTiming(timing, timedCapture);
             unsigned int produced = 0;
             checkLiquid(resamp_rrrf_execute_block(resampler_.get(), input_.data(), size,
                                                  converted_.data(), &produced),
                         "Resample capture audio");
-            if (timedCapture) updateTiming(firstFrame);
             for (unsigned int i = 0; i < produced; ++i) {
-                if (packetSize_ == 0) {
+                if (packetSize_ == timedPacketOffset_) {
                     packetTime_ = timedEpoch_ == AudioTime{} ? AudioTime{} : timedTime(timedFrames_ + i);
+                }
+                if (packetSize_ == 0) {
                     packetGain_ = static_cast<float>(transmitLevel.load(std::memory_order_relaxed)) /
                                   fullLevel;
                 }
@@ -180,8 +193,9 @@ public:
                 packet_[packetSize_++] = static_cast<std::uint8_t>(bits);
                 packet_[packetSize_++] = static_cast<std::uint8_t>(bits >> 8);
                 if (packetSize_ == static_cast<int>(packet_.size())) {
-                    send(packet_.data(), packetSize_, timedCapture ? packetTime_ : AudioTime{});
-                    packetSize_ = 0;
+                    send(packet_.data(), packetSize_, AudioTime{});
+                    sendTimedPacket(timedCapture);
+                    packetSize_ = timedPacketOffset_ = 0;
                 }
             }
             if (timedEpoch_ != AudioTime{}) timedFrames_ += produced;
@@ -195,18 +209,26 @@ private:
         return timedEpoch_ + std::chrono::duration_cast<AudioTime::duration>(Ticks(frame));
     }
 
-    void updateTiming(std::uint32_t firstFrame)
+    void sendTimedPacket(const TimedCapture& timedCapture)
     {
-        auto estimated = device_.captureTime(firstFrame);
-        if (estimated == AudioTime{}) return;
+        CaptureOutput::sendTimed(packet_.data() + timedPacketOffset_, packetSize_ - timedPacketOffset_,
+                                 packetTime_, timedCapture);
+    }
+
+    void updateTiming(detail::SampleQueue::CaptureTiming timing, const TimedCapture& timedCapture)
+    {
+        if (timing.first == AudioTime{}) return;
         const auto delay = std::chrono::duration<double>(
             double(resamp_rrrf_get_delay(resampler_.get())) / device_.sampleRate());
-        estimated -= std::chrono::duration_cast<AudioTime::duration>(delay);
+        const auto estimated = timing.first - std::chrono::duration_cast<AudioTime::duration>(delay);
         const auto error = estimated - timedTime(timedFrames_);
-        if (timedEpoch_ == AudioTime{} || error > 80ms || error < -80ms) {
+        if (timedEpoch_ == AudioTime{} || timing.discontinuity || error > 80ms || error < -80ms) {
+            // Deliver the old timed fragment before starting the new UTC segment.
+            // The UDP/recording packet still contains all its regular PCM samples.
+            sendTimedPacket(timedCapture);
+            timedPacketOffset_ = packetSize_;
             timedEpoch_ = estimated;
             timedFrames_ = 0;
-            packetTime_ = {}; // Drop a partial timed block across a discontinuity.
         }
     }
 
@@ -219,6 +241,7 @@ private:
     int packetSize_ = 0;
     AudioTime timedEpoch_{};
     AudioTime packetTime_{};
+    int timedPacketOffset_ = 0;
     std::int64_t timedFrames_ = 0;
     float packetGain_ = 1.0f;
 };
@@ -240,6 +263,13 @@ public:
 
     void start() { device_.start(); }
     bool stopped() const { return device_.stopped(); }
+    bool pending() const { return device_.playbackPending(); }
+
+    void finish()
+    {
+        sourcePort_ = 0;
+        device_.setDraining(true);
+    }
 
     std::uint32_t sampleRate() const { return device_.sampleRate(); }
 
@@ -275,6 +305,7 @@ private:
             return;
         }
         if (event.kind == EventKind::txStarted && sourcePort_ == 0) {
+            device_.setDraining(false);
             sourcePort_ = sourcePort;
         } else if (sourcePort == sourcePort_ &&
                    (event.kind == EventKind::txFinished || event.kind == EventKind::txAborted)) {
@@ -500,6 +531,12 @@ public:
 
     void finishPlayback() { changePlayback(PlaybackAction::finish); }
 
+    bool playbackPending() const
+    {
+        const std::lock_guard lock(playbackControl_);
+        return playback_ && playback_->pending();
+    }
+
     void setPlaybackLevel(int percent) noexcept
     {
         playbackLevel_.store(std::clamp(percent, 0, wire::maxPlaybackLevel), std::memory_order_relaxed);
@@ -687,7 +724,7 @@ private:
         if (action == PlaybackAction::configure) {
             playbackSession_ = session;
         }
-        if (!playbackReady_) {
+        if (!playback_) {
             if (action != PlaybackAction::configure) {
                 playbackEnabled_ = action == PlaybackAction::enable;
             }
@@ -707,8 +744,9 @@ private:
             } else if (playbackAction_ == PlaybackAction::enable && !playbackEnabled_) {
                 playback.process(false, percent, playbackDrainLimit);
             }
-            if (playbackAction_ == PlaybackAction::finish && playbackEnabled_) {
-                playback.process(true, percent, playbackDrainLimit);
+            if (playbackAction_ == PlaybackAction::finish) {
+                playback.process(playbackEnabled_, percent, playbackDrainLimit);
+                playback.finish();
             }
             if (playbackAction_ != PlaybackAction::configure) {
                 playbackEnabled_ = playbackAction_ == PlaybackAction::enable;
@@ -766,7 +804,7 @@ private:
             playbackRate_.store(stream.playback->sampleRate());
             const std::lock_guard lock(playbackControl_);
             stream.playback->setSession(playbackSession_);
-            playbackReady_ = true;
+            playback_ = stream.playback.get();
         }
         if (stream.capture) {
             stream.capture->start();
@@ -807,13 +845,13 @@ private:
         }
         playbackRate_.store(0);
         scheduled_.cancel();
-        stream = {};
         {
             const std::lock_guard lock(playbackControl_);
-            playbackReady_ = false;
+            playback_ = nullptr;
             playbackAction_ = PlaybackAction::none;
             playbackChanged_.notify_all();
         }
+        stream = {};
         running_.store(false);
     }
 
@@ -879,7 +917,7 @@ private:
                 if (stream.capture->stopped()) {
                     throw std::runtime_error("Capture device stopped");
                 }
-                stream.capture->process(transmitLevel_, bool(handler), send);
+                stream.capture->process(transmitLevel_, handler, send);
             } else {
                 processReplay(stream, status, send);
             }
@@ -1136,10 +1174,10 @@ private:
     ScheduledOutput scheduled_;
     std::atomic<std::uint32_t> playbackRate_{0};
     std::atomic<int> playbackLevel_{fullLevel};
-    std::mutex playbackControl_;
+    mutable std::mutex playbackControl_;
     std::condition_variable playbackChanged_;
     PlaybackAction playbackAction_ = PlaybackAction::none;
-    bool playbackReady_ = false;
+    Playback* playback_ = nullptr;
     bool playbackEnabled_ = true;
     std::uint32_t playbackSession_ = 0;
     std::atomic<bool> running_{false};
@@ -1171,6 +1209,7 @@ void AudioInterface::setPlaybackSession(std::uint32_t session) { impl_->setPlayb
 void AudioInterface::setCaptureSystemGain(int percent) { impl_->setCaptureSystemGain(percent); }
 void AudioInterface::setPlaybackEnabled(bool enabled) { impl_->setPlaybackEnabled(enabled); }
 void AudioInterface::finishPlayback() { impl_->finishPlayback(); }
+bool AudioInterface::playbackPending() const { return impl_->playbackPending(); }
 void AudioInterface::setPlaybackLevel(int percent) noexcept { impl_->setPlaybackLevel(percent); }
 void AudioInterface::setTransmitLevel(int percent) { impl_->setTransmitLevel(percent); }
 void AudioInterface::startRecording(const std::filesystem::path& file) { impl_->startRecording(file); }

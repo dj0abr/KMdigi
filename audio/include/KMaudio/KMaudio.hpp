@@ -82,8 +82,10 @@ public:
 
     // Playback starts enabled by default. While disabled, incoming audio is discarded.
     void setPlaybackEnabled(bool enabled);
-    // Accept pending playback datagrams at normal end of transmission, then disable playback input.
+    // Accept pending playback datagrams and let the output queue drain without prefilling again.
     void finishPlayback();
+    // Includes samples queued to the device until the estimated output buffer has played.
+    bool playbackPending() const;
     // Linear playback gain, clamped to 0 through wire::maxPlaybackLevel percent.
     void setPlaybackLevel(int percent) noexcept;
 

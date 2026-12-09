@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KMdigi VERSION 0.4.1 LANGUAGES CXX)
+project(KMdigi VERSION 0.5.0 LANGUAGES CXX)
 
 include(CTest)
 include(GNUInstallDirs)
@@ -11,7 +11,7 @@ else()
     find_package(Qt6 REQUIRED COMPONENTS Widgets Network Concurrent)
 endif()
 find_package(JPEG REQUIRED)
-find_package(KMaudio 1.8 CONFIG REQUIRED)
+find_package(KMaudio 1.9 CONFIG REQUIRED)
 find_package(KMrtty 1.2 CONFIG REQUIRED)
 find_package(KMsstv 1.3 CONFIG REQUIRED)
 find_package(KMkgstv 1.4 CONFIG REQUIRED)
@@ -19,7 +19,7 @@ find_package(KMhsmodem 1.4 CONFIG REQUIRED)
 find_package(KMwaterfalltext 1 CONFIG REQUIRED)
 find_package(KMpskbake 1 CONFIG REQUIRED)
 find_package(KMmmbake 1.1 CONFIG REQUIRED)
-find_package(libft8 0.3.2 CONFIG REQUIRED)
+find_package(libft8 0.3.4 CONFIG REQUIRED)
 
 # Use the Qt installation's standard German dialog translations.
 get_target_property(qmake Qt${QT_VERSION_MAJOR}::qmake IMPORTED_LOCATION)
@@ -48,6 +48,7 @@ add_subdirectory("../sattracker" "${CMAKE_CURRENT_BINARY_DIR}/sattracker")
 add_library(kmdigi_ui STATIC
     src/language.cpp ${translation_resources}
     src/window.cpp src/settings.cpp src/setup_dialog.cpp src/radio.cpp src/waterfall.cpp src/constellation_plot.cpp
+    src/rig_control.cpp src/rig_setup.cpp
     src/audio_interface.cpp src/udp_rxtx.cpp src/ft4_8.cpp src/ft4_8_interface.cpp
     src/modes.cpp src/udp_modem.cpp src/image_view.cpp src/overlay_editor.cpp
     src/rtty.cpp src/rtty_interface.cpp src/sstv.cpp src/sstv_interface.cpp

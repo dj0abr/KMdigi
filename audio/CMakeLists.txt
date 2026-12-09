@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KMaudio VERSION 1.8.0 LANGUAGES C CXX)
+project(KMaudio VERSION 1.9.0 LANGUAGES C CXX)
 
 find_path(LWKIT_PROTOCOL_INCLUDE_DIR lwkit/ModuleEvent.hpp
     HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../common/include" REQUIRED)
@@ -56,6 +56,7 @@ find_package(Threads REQUIRED)
 add_library(KMaudio SHARED
     src/KMaudio.cpp
     src/audio_device.cpp
+    src/sample_queue.cpp
     src/scheduled_output.cpp
     src/spectrum.cpp
     src/spectrum_datagram.cpp
@@ -137,6 +138,12 @@ if(BUILD_TESTING)
         src include "${CMAKE_CURRENT_BINARY_DIR}/include")
     target_link_libraries(kmaudio-timing-test PRIVATE Threads::Threads)
     add_test(NAME kmaudio.timing COMMAND kmaudio-timing-test)
+    add_executable(kmaudio-capture-timing-test tests/capture_timing.cpp src/sample_queue.cpp)
+    target_compile_features(kmaudio-capture-timing-test PRIVATE cxx_std_17)
+    target_compile_definitions(kmaudio-capture-timing-test PRIVATE KMAUDIO_STATIC_DEFINE)
+    target_include_directories(kmaudio-capture-timing-test PRIVATE
+        src include "${CMAKE_CURRENT_BINARY_DIR}/include")
+    add_test(NAME kmaudio.capture-timing COMMAND kmaudio-capture-timing-test)
 endif()
 
 install(TARGETS KMaudio KMaudioProtocol EXPORT KMaudioTargets

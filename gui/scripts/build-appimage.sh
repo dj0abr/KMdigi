@@ -9,7 +9,7 @@ die() {
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
     printf '%s\n' \
         "Aufruf: ${0##*/} [CMake-Optionen]" \
-        'Baut, testet und verpackt KMdigi für Linux (Internet und curl erforderlich).' \
+        'Baut, testet und verpackt KMdigi mit Hamlib für Linux (curl und rigctld erforderlich).' \
         'Ausgabe: gui/dist/KMdigi-<Architektur>.AppImage' \
         'KMDIGI_APPIMAGE_DIR  Alternatives Ausgabeverzeichnis' \
         'QMAKE               Optionaler Pfad zu qmake aus dem verwendeten Qt-Kit'
@@ -25,6 +25,7 @@ case "$arch" in
     *) die "Keine linuxdeploy-Pakete für die Architektur $arch verfügbar." ;;
 esac
 command -v curl >/dev/null || die 'Für den Download der AppImage-Werkzeuge wird curl benötigt.'
+rigctld=$(command -v rigctld) || die 'Für das AppImage wird rigctld benötigt (Debian/Ubuntu: libhamlib-utils).'
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 output_dir=$(realpath -m -- "${KMDIGI_APPIMAGE_DIR:-$script_dir/../dist}")
@@ -36,6 +37,15 @@ image_name="KMdigi-$arch.AppImage"
 
 KMDIGI_INSTALL_DIR="$app_dir/usr" "$script_dir/build.sh" "$@" \
     -DCMAKE_INSTALL_BINDIR=bin -DCMAKE_INSTALL_LIBDIR=lib
+
+license_dir="$app_dir/usr/licenses/Hamlib"
+for license in /usr/share/doc/libhamlib-utils/copyright \
+        /usr/share/common-licenses/{GPL-2,GPL-3,LGPL-2.1} \
+        /usr/share/licenses/hamlib/*; do
+    if [[ -f $license ]]; then
+        install -Dm644 -- "$license" "$license_dir/${license##*/}"
+    fi
+done
 
 binary="$app_dir/usr/bin/KMdigi"
 qt_core=$(ldd "$binary" | sed -nE 's/^[[:space:]]*libQt[56]Core\.so\.[56] => (\/.*) \(0x[[:xdigit:]]+\)$/\1/p')
@@ -117,7 +127,7 @@ platform_list=$(IFS=';'; printf '%s' "${platform_plugins[*]}")
 APPIMAGE_EXTRACT_AND_RUN=1 QMAKE="$qmake_path" PATH="$work_dir:$PATH" \
     EXTRA_PLATFORM_PLUGINS="$platform_list" LDAI_OUTPUT="$work_dir/$image_name" \
     "$work_dir/linuxdeploy-$arch.AppImage" --appdir "$app_dir" --plugin qt --output appimage \
-        --desktop-file "$work_dir/kmdigi.desktop" --icon-file "$work_dir/kmdigi.png"
+        --executable "$rigctld" --desktop-file "$work_dir/kmdigi.desktop" --icon-file "$work_dir/kmdigi.png"
 
 mv -fT -- "$work_dir/$image_name" "$output_dir/$image_name"
 printf '\nAppImage erstellt: %s\n' "$output_dir/$image_name"

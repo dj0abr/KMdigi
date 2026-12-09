@@ -1,7 +1,9 @@
 #include "setup_dialog.hpp"
 #include "audio_interface.hpp"
 #include "language.hpp"
+#include "rig_setup.hpp"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -10,9 +12,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -37,6 +42,24 @@ QDoubleSpinBox* coordinate(const char* name, double minimum, double maximum, int
     input->setSuffix(suffix);
     input->setKeyboardTracking(false);
     return input;
+}
+
+QIcon eyeIcon(const QColor& color, bool crossed)
+{
+    QPixmap icon(32, 32);
+    icon.setDevicePixelRatio(2);
+    icon.fill(Qt::transparent);
+    QPainter painter(&icon);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(color, 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QPainterPath outline(QPointF(1.5, 8));
+    outline.cubicTo(5, 2, 11, 2, 14.5, 8);
+    outline.cubicTo(11, 14, 5, 14, 1.5, 8);
+    painter.drawPath(outline);
+    painter.drawEllipse(QPointF(8, 8), 2.25, 2.25);
+    if (crossed) painter.drawLine(QPointF(2, 2), QPointF(14, 14));
+    painter.end();
+    return QIcon(icon);
 }
 
 void populateDevices(QComboBox& box, const QStringList& devices, const QString& selection)
@@ -68,7 +91,7 @@ SetupDialog::SetupDialog(QWidget* parent)
       refresh_(new QPushButton), latitude_{coordinate("satLatitude", -90.0, 90.0, 5, QStringLiteral("°"))},
       longitude_{coordinate("satLongitude", -180.0, 180.0, 5, QStringLiteral("°"))},
       altitude_{coordinate("satAltitude", -500.0, 10000.0, 0, QStringLiteral(" m"))},
-      language_(new QComboBox), averaging_(new QCheckBox), qrzApiKey_(new QLineEdit)
+      language_(new QComboBox), averaging_(new QCheckBox), qrzApiKey_(new QLineEdit), rig_(new RigSetup)
 {
     setObjectName(QStringLiteral("setupDialog"));
     resize(530, 250);
@@ -80,8 +103,36 @@ SetupDialog::SetupDialog(QWidget* parent)
     averaging_->setObjectName(QStringLiteral("setupAveraging"));
     qrzApiKey_->setObjectName(QStringLiteral("setupQrzApiKey"));
     qrzApiKey_->setEchoMode(QLineEdit::Password);
-    qrzApiKey_->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhSensitiveData |
-                                   Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase);
+    constexpr auto keyHints = Qt::ImhSensitiveData | Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase;
+    qrzApiKey_->setInputMethodHints(keyHints | Qt::ImhHiddenText);
+    const auto eyeColor = qrzApiKey_->palette().color(QPalette::Text);
+    const auto showEye = eyeIcon(eyeColor, false);
+    const auto hideEye = eyeIcon(eyeColor, true);
+    auto* revealKey = qrzApiKey_->addAction(showEye, QLineEdit::TrailingPosition);
+    revealKey->setObjectName(QStringLiteral("setupRevealQrzKey"));
+    revealKey->setCheckable(true);
+    revealKey->setEnabled(false);
+    auto* hideKeyTimer = new QTimer(this);
+    hideKeyTimer->setSingleShot(true);
+    hideKeyTimer->setInterval(5000);
+    const auto maskKey = [revealKey] { revealKey->setChecked(false); };
+    const auto updateKeyAction = [revealKey] {
+        revealKey->setText(revealKey->isChecked() ? tr("API-Schlüssel verdecken") : tr("API-Schlüssel einblenden"));
+    };
+    connect(revealKey, &QAction::toggled, this, [=, this](bool visible) {
+        qrzApiKey_->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+        qrzApiKey_->setInputMethodHints(visible ? keyHints : keyHints | Qt::ImhHiddenText);
+        revealKey->setIcon(visible ? hideEye : showEye);
+        updateKeyAction();
+        if (visible) hideKeyTimer->start();
+        else hideKeyTimer->stop();
+    });
+    connect(qrzApiKey_, &QLineEdit::textChanged, this, [revealKey, maskKey](const QString& text) {
+        if (text.isEmpty()) maskKey();
+        revealKey->setEnabled(!text.isEmpty());
+    });
+    connect(hideKeyTimer, &QTimer::timeout, this, maskKey);
+    connect(this, &QDialog::finished, this, maskKey);
     for (auto* box : {capture_, playback_}) {
         box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         box->setMinimumContentsLength(16);
@@ -125,11 +176,19 @@ SetupDialog::SetupDialog(QWidget* parent)
     auto* qrzLabel = fieldLabel(qrzApiKey_);
     logbookLayout->addRow(qrzLabel, qrzApiKey_);
     const int logbookTab = tabs_->addTab(logbook, QString());
+    const int rigTab = tabs_->addTab(rig_, QString());
+    connect(tabs_, &QTabWidget::currentChanged, this, [this, rigTab, logbookTab, maskKey](int index) {
+        if (index != logbookTab) maskKey();
+        if (index == rigTab) rig_->loadModels();
+    });
 
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(tabs_);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+        if (rig_->canApply()) accept();
+        else tabs_->setCurrentWidget(rig_);
+    });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
 
@@ -140,6 +199,7 @@ SetupDialog::SetupDialog(QWidget* parent)
         tabs_->setTabText(observerTab, tr("Beobachterstandort"));
         tabs_->setTabText(appearanceTab, tr("Oberfläche"));
         tabs_->setTabText(logbookTab, tr("Logbuch"));
+        tabs_->setTabText(rigTab, tr("Transceiver"));
         captureLabel->setText(tr("Aufnahme"));
         playbackLabel->setText(tr("Wiedergabe"));
         refresh_->setText(tr("Geräte aktualisieren"));
@@ -149,6 +209,7 @@ SetupDialog::SetupDialog(QWidget* parent)
         languageLabel->setText(tr("Sprache"));
         averaging_->setText(tr("FFT-Mittelung der gewählten Betriebsart"));
         qrzLabel->setText(tr("QRZ.com-API-Schlüssel"));
+        updateKeyAction();
         updateDevices();
     });
 }
@@ -164,6 +225,8 @@ void SetupDialog::showChoices(const SetupValues& values, bool canChangeAudio, bo
     language_->setCurrentIndex(language < 0 ? 0 : language);
     averaging_->setChecked(values.spectrumAveraging);
     qrzApiKey_->setText(values.qrzApiKey);
+    rig_->load(values.rig);
+    if (tabs_->currentWidget() == rig_) rig_->loadModels();
     setAudioAvailability(canChangeAudio, canRefreshAudio);
     open();
 }
@@ -191,7 +254,7 @@ SetupValues SetupDialog::values() const
 {
     return {capture_->currentData().toString(), playback_->currentData().toString(),
             language_->currentData().toString(), qrzApiKey_->text().trimmed(), latitude_.value(), longitude_.value(),
-            altitude_.value(), averaging_->isChecked()};
+            altitude_.value(), averaging_->isChecked(), rig_->values()};
 }
 
 bool SetupDialog::audioPageSelected() const

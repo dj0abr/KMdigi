@@ -38,7 +38,6 @@ public:
     ~Encoder();
     // Write up to capacity samples. A short read marks the end of the image.
     std::size_t read(std::int16_t* pcm, std::size_t capacity);
-    double phase() const; // Phase of the next sample, for a continuous adapter postlude.
 
 private:
     struct Impl;

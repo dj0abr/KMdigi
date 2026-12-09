@@ -93,7 +93,6 @@ struct Encoder::Impl {
 Encoder::Encoder(Mode mode, const Image& image, unsigned level_percent, unsigned output_sample_rate)
     : impl_(std::make_unique<Impl>(mode, image, level_percent, output_sample_rate)) {}
 Encoder::~Encoder() = default;
-double Encoder::phase() const { return impl_->phase; }
 std::size_t Encoder::read(std::int16_t* pcm, std::size_t capacity) { return impl_->read(pcm, capacity); }
 
 }

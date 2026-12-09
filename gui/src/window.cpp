@@ -60,16 +60,17 @@ bool saveReceivedImage(const QString& directory, const QString& mode, const QIma
 
 } // namespace
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLanguage(settings_)),
+MainWindow::MainWindow(quint16 sdrUdpPort, QWidget* parent)
+    : QMainWindow(parent), language_(uiLanguage(settings_)),
     radioStatus_([] { return tr("Audio wird gestartet …"); }),
     captureNote_([] { return tr("Der RX-Systempegel ist bei aktiver Audioaufnahme verfügbar."); }),
-    radio_(new Radio),
+    radio_(new Radio(sdrUdpPort)),
     selector_(new QComboBox),
     waterfallId_(new QCheckBox), txControls_(new QWidget),
     digitalPage_(new QWidget), digitalLayout_(new QVBoxLayout(digitalPage_)),
     workspace_(new QStackedWidget), waterfallPanel_(new QFrame),
     waterfall_(new Waterfall(settings_)), state_(new QLabel), audioFileState_(new QLabel),
-    setup_(new SetupDialog(this))
+    setup_(new SetupDialog(this)), rigState_(new QLabel)
 {
     setWindowTitle(QStringLiteral("KMdigi - Satellite Tracking & Digital Modes"));
     setMinimumSize(710, 540);
@@ -284,6 +285,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         }
         if (auto* ft = qobject_cast<FtPage*>(page)) {
             connect(ft, &FtPage::stationChanged, radio_, &Radio::setFtStation, Qt::QueuedConnection);
+            connect(ft, &FtPage::dialRequested, radio_, &Radio::setDialFrequency);
             connect(ft, &FtPage::commandRequested, this, [radio = radio_](const ft8::Command& command) {
                 QMetaObject::invokeMethod(radio, [radio, command] { radio->ftCommand(command); },
                                           Qt::QueuedConnection);
@@ -313,11 +315,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         setup_->showChoices({captureKey_, playbackKey_, uiLanguage(settings_),
                              settings_.value(settings::qrzApiKey).toString(),
                              observer.latitude, observer.longitude, observer.altitudeM,
-                             mode && spectrumAveraging(*mode)}, canChangeAudioSource(), !audioRunning_);
+                             mode && spectrumAveraging(*mode), settings::loadRig(settings_)},
+                            canChangeAudioSource(), !audioRunning_);
         QMetaObject::invokeMethod(radio_, &Radio::listDevices, Qt::QueuedConnection);
     });
     connect(setup_, &QDialog::accepted, this, [this, trackerPage] {
         const auto values = setup_->values();
+        if (values.rig != settings::loadRig(settings_)) {
+            settings::saveRig(settings_, values.rig);
+            QMetaObject::invokeMethod(radio_, [radio = radio_, rig = values.rig] { radio->configureRig(rig); },
+                                      Qt::QueuedConnection);
+        }
         trackerPage->setObserverLocation(values.latitude, values.longitude, values.altitudeM);
 
         if (const auto* mode = findMode(setupMode_); mode && values.spectrumAveraging != spectrumAveraging(*mode)) {
@@ -354,6 +362,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     statusBar()->addWidget(state_, 1);
     audioFileState_->setObjectName(QStringLiteral("audioFileState"));
     statusBar()->addPermanentWidget(audioFileState_);
+    rigState_->setObjectName(QStringLiteral("rigStatus"));
+    rigState_->setTextFormat(Qt::PlainText);
+    rigState_->hide();
+    statusBar()->addPermanentWidget(rigState_);
+    connect(radio_->rigControl(), &RigControl::statusChanged, this, [this](const UiText& status) {
+        rigStatus_ = status;
+        rigState_->setText(status ? status() : QString{});
+        rigState_->setVisible(bool(status));
+    });
+    connect(radio_->rigControl(), &RigControl::error, this, [this](const QString& message) {
+        statusBar()->showMessage(message, 15000);
+    });
 
     connect(radio_, &Radio::captureChanged, this, [this, rxLevel, rxValue](const QString& capture) {
         activeCapture_ = capture;
@@ -481,6 +501,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         rxLevel->setToolTip(captureNote_());
         rxValue->setMinimumWidth(rxValue->fontMetrics().horizontalAdvance(tr("%1 %").arg(rxLevel->maximum())));
         state_->setText(radioStatus_());
+        rigState_->setText(rigStatus_ ? rigStatus_() : QString{});
         const QSignalBlocker block(selector_);
         for (const auto& mode : modes()) {
             selector_->setItemText(selector_->findData(mode.id), mode.displayName());
@@ -493,6 +514,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     });
 
     thread_.start();
+    QMetaObject::invokeMethod(radio_, [radio = radio_, rig = settings::loadRig(settings_)] {
+        radio->configureRig(rig);
+        radio->restoreDialFrequency();
+    }, Qt::QueuedConnection);
     emit modeRequested(startMode->id, spectrumAveraging(*startMode));
     emit levelRequested(levelPercent);
     emit audioStartRequested(captureKey_, playbackKey_);

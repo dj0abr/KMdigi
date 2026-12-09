@@ -8,6 +8,34 @@
 #include <cmath>
 
 namespace kmdigi::settings {
+namespace {
+const auto rigGroup = QStringLiteral("transceiver/");
+}
+
+RigSettings loadRig(const QSettings& settings)
+{
+    return {settings.value(rigGroup + QStringLiteral("enabled")).toBool(),
+            settings.value(rigGroup + QStringLiteral("executable")).toString(),
+            settings.value(rigGroup + QStringLiteral("model")).toInt(),
+            settings.value(rigGroup + QStringLiteral("device")).toString(),
+            settings.value(rigGroup + QStringLiteral("baud")).toInt(),
+            settings.value(rigGroup + QStringLiteral("dataMode"), true).toBool(),
+            settings.value(rigGroup + QStringLiteral("qo100Hz")).toLongLong(),
+            settings.value(rigGroup + QStringLiteral("catPtt")).toBool()};
+}
+
+void saveRig(QSettings& settings, const RigSettings& rig)
+{
+    settings.setValue(rigGroup + QStringLiteral("enabled"), rig.enabled);
+    settings.setValue(rigGroup + QStringLiteral("executable"), rig.executable);
+    settings.setValue(rigGroup + QStringLiteral("model"), rig.model);
+    settings.setValue(rigGroup + QStringLiteral("device"), rig.device);
+    settings.setValue(rigGroup + QStringLiteral("baud"), rig.baud);
+    settings.setValue(rigGroup + QStringLiteral("dataMode"), rig.dataMode);
+    settings.setValue(rigGroup + QStringLiteral("qo100Hz"), rig.qo100Hz);
+    settings.setValue(rigGroup + QStringLiteral("catPtt"), rig.catPtt);
+}
+
 
 void bindChoice(QSettings& settings, QComboBox& choice, const QString& key)
 {

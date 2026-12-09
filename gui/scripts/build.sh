@@ -34,7 +34,7 @@ package_dir() {
     local module=$1 prefix=$2 candidate config version_file minimum_minor=0
     local version_pattern='set\(PACKAGE_VERSION "1\.([0-9]+)\.'
     if [[ $module == KMaudio ]]; then
-        minimum_minor=8
+        minimum_minor=9
     elif [[ $module == KMkgstv ]]; then
         minimum_minor=4
     elif [[ $module == KMhsmodem ]]; then

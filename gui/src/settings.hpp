@@ -7,6 +7,19 @@ class QSettings;
 
 namespace kmdigi {
 struct TextOverlay;
+
+struct RigSettings {
+    bool enabled = false;
+    QString executable;
+    int model = 0;
+    QString device;
+    int baud = 0;
+    bool dataMode = true;
+    qint64 qo100Hz = 0;
+    bool catPtt = false;
+
+    bool operator==(const RigSettings&) const = default;
+};
 }
 
 namespace kmdigi::settings {
@@ -32,6 +45,8 @@ inline const auto waterfallRanges = QStringLiteral("waterfall/ranges/");
 inline const auto legacyWaterfallMinDb = QStringLiteral("waterfall/minDb");
 inline const auto legacyWaterfallMaxDb = QStringLiteral("waterfall/maxDb");
 
+RigSettings loadRig(const QSettings& settings);
+void saveRig(QSettings& settings, const RigSettings& rig);
 void bindChoice(QSettings& settings, QComboBox& choice, const QString& key);
 TextOverlay loadTextOverlay(const QSettings& settings);
 void saveTextOverlay(QSettings& settings, const TextOverlay& overlay);

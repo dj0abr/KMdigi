@@ -44,6 +44,8 @@ public:
     bool schedulePlayback(kmaudio::PlaybackWindow window, const std::int16_t* samples, std::size_t count);
     kmaudio::PlaybackProgress playbackProgress() const;
     void cancelScheduledPlayback();
+    void finishPlayback();
+    bool playbackPending() const;
 
 signals:
     void failed(std::uint32_t session, const kmdigi::UiText& message);

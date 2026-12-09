@@ -1,5 +1,6 @@
 #include "ft4_8.hpp"
 #include "language.hpp"
+#include "settings.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -20,6 +21,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStringList>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -221,6 +223,8 @@ FtPage::FtPage(QWidget* parent)
     freeText->addWidget(text_, 1);
     freeText->addWidget(send_);
     controls->addLayout(freeText);
+    nextTx_->setObjectName(QStringLiteral("ftTxStatus"));
+    nextTx_->setTextFormat(Qt::PlainText);
     nextTx_->setWordWrap(true);
     nextTx_->hide();
     controls->addWidget(nextTx_);
@@ -237,12 +241,18 @@ FtPage::FtPage(QWidget* parent)
         resetReceive();
         saveStation();
     });
-    connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+    const auto requestDial = [this] {
+        const auto hz = dial_->currentData().toLongLong();
+        if (hz > 0) emit dialRequested(hz, hz == qo100TxHz ? qo100RxHz : 0);
+    };
+    connect(dial_, qOverload<int>(&QComboBox::activated), this, requestDial);
+    connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, requestDial] {
         if (settings_) settings_->setValue(settingsGroup + QStringLiteral("mode"), mode_->currentData());
         updateDialChoices(settings_ ? settings_->value(dialSetting()).toLongLong() : 0);
         resetReceive();
         emit receiveModeRequested(mode_->currentData().toInt());
         saveStation();
+        if (dial_->isEnabled()) requestDial();
     });
     onlyCq_->setObjectName(QStringLiteral("ftOnlyCq"));
     connect(onlyCq_, &QCheckBox::toggled, this, [this](bool on) {
@@ -309,6 +319,7 @@ FtPage::FtPage(QWidget* parent)
         textLabel->setText(tr("Freitext"));
         send_->setText(tr("Einmal senden"));
         updateClock();
+        updateTxStatus();
     });
     refreshControls();
 }
@@ -380,7 +391,8 @@ void FtPage::setRadioState(bool canTransmit, bool transmitting)
     transmitting_ = transmitting;
     if (!canTransmit_) {
         busy_ = false;
-        timing_.reset();
+        txStatus_.reset();
+        updateTxStatus();
         const QSignalBlocker autoBlock(automatic_);
         automatic_->setCurrentIndex(0);
     }
@@ -394,7 +406,7 @@ bool FtPage::readyToTransmit() const
 
 bool FtPage::transmissionPending() const
 {
-    return busy_ || transmitting_ || timing_.has_value();
+    return busy_ || transmitting_ || (txStatus_ && txStatus_->timing);
 }
 
 bool FtPage::canCallDecode(int row) const
@@ -439,8 +451,8 @@ void FtPage::resetReceive()
     decodes_->setRowCount(0);
     setDecodeCursor(-1);
     activity_->clear();
-    timing_.reset();
-    nextTx_->hide();
+    txStatus_.reset();
+    updateTxStatus();
     updateClock();
 }
 
@@ -451,10 +463,47 @@ void FtPage::updateClock()
     const auto period = mode_->currentData().toInt() == int(ft8::Mode::FT4) ? 7500 : 15000;
     slot_->setRange(0, period);
     slot_->setValue(int(now.toMSecsSinceEpoch() % period));
-    if (timing_) {
-        nextTx_->setText(tr("Nächster TX-Slot: %1 UTC").arg(utcTime(timing_->audio_start)));
-        nextTx_->show();
+}
+
+void FtPage::updateTxStatus()
+{
+    if (!txStatus_) {
+        nextTx_->hide();
+        return;
     }
+    const auto& status = *txStatus_;
+    const bool provisional = status.timing && !status.timing->planned;
+    QString state;
+    switch (status.state) {
+    case ft8::State::Receiving:
+        state = status.automatic == ft8::AutoMode::AnswerCQ ? tr("Warte auf CQ oder Direktanruf") : tr("Empfang");
+        break;
+    case ft8::State::CallingCQ:
+        state = provisional ? tr("Warte auf Antwort auf CQ") : tr("CQ-Ruf");
+        break;
+    case ft8::State::WaitingForReport: state = tr("Rapport erwartet"); break;
+    case ft8::State::WaitingForRogerReport: state = tr("R-Rapport erwartet"); break;
+    case ft8::State::WaitingForAcknowledgment: state = tr("Bestätigung erwartet"); break;
+    case ft8::State::Closing: state = tr("QSO-Abschluss"); break;
+    case ft8::State::SendingFreeText: state = tr("Freitext"); break;
+    }
+
+    QStringList heading{status.transmitting ? tr("Sendet · %1").arg(state) : state};
+    if (!status.peer.empty()) heading.append(tr("Ziel %1").arg(text(status.peer)));
+    if (status.message) {
+        heading.append(status.repetition ? tr("%1. Wiederholung").arg(status.repetition) : tr("Erstversuch"));
+    }
+    QStringList lines{heading.join(QStringLiteral(" · "))};
+    if (status.timing && status.message) {
+        lines.append((provisional ? tr("Frühester TX-Slot: %1 UTC") : tr("Nächster TX-Slot: %1 UTC"))
+                         .arg(utcTime(status.timing->audio_start)));
+    }
+    if (status.message) {
+        const auto message = text(status.message->text);
+        lines.append(provisional ? tr("Bei ausbleibender Antwort · %1").arg(message) : message);
+    }
+    nextTx_->setText(lines.join(QLatin1Char('\n')));
+    nextTx_->show();
 }
 
 void FtPage::addDecode(const ft8::Decode& decode)
@@ -503,30 +552,43 @@ void FtPage::filterDecodes()
 void FtPage::updateFt(const FtUpdate& update)
 {
     const auto mode = ft8::Mode(mode_->currentData().toInt());
-    timing_ = update.timing;
-    if (!timing_) nextTx_->hide();
     const QSignalBlocker autoBlock(automatic_);
     for (const auto& event : update.events) {
-        if (event.mode != mode) continue;
-        // Logbook events are produced on a separate worker without radio state.
-        if (event.type != Event::LogSaved && event.type != Event::LogError &&
-            event.type != Event::QrzUploaded && event.type != Event::QrzError) {
-            busy_ = event.state != ft8::State::Receiving;
-            automatic_->setCurrentIndex(automatic_->findData(int(event.automatic)));
+        // The logbook worker can finish after the user switches between FT4 and FT8.
+        if (isLogbookEvent(event.type)) {
+            if (event.type == Event::QrzError) continue;
+            const bool qrzNotice = event.type == Event::QrzUploaded || event.type == Event::QrzInvalidKey;
+            if (qrzNotice && (!settings_ || settings_->value(settings::qrzApiKey).toString().trimmed().isEmpty())) {
+                continue;
+            }
+            const auto detail = event.type == Event::QrzInvalidKey
+                ? tr("QRZ: Ungültiger Logbook-API-Schlüssel.") : text(event.detail);
+            if (!detail.isEmpty()) {
+                addActivity(event.utc == ft8::Time{} ? detail
+                    : QStringLiteral("%1  %2").arg(utcTime(event.utc), detail));
+            }
+            continue;
         }
+        if (event.mode != mode) continue;
+        busy_ = event.state != ft8::State::Receiving;
+        automatic_->setCurrentIndex(automatic_->findData(int(event.automatic)));
         if (event.rx) addDecode(*event.rx);
         if (event.tx) {
             addActivity(QStringLiteral("%1 TX  %2 Hz  %3")
                         .arg(utcTime(event.utc), QString::number(std::lround(event.frequency_hz)),
                              text(event.tx->text)));
         }
-        if (event.type == Event::CommandRejected || event.type == Event::SlotMissed ||
-            event.type == Event::LogError || event.type == Event::Radio) {
-            nextTx_->setText(text(event.detail));
-            nextTx_->setVisible(!event.detail.empty());
+        if ((event.type == Event::CommandRejected || event.type == Event::SlotMissed ||
+             event.type == Event::Radio) && !event.detail.empty()) {
+            addActivity(QStringLiteral("%1  %2").arg(utcTime(event.utc), text(event.detail)));
         }
     }
-    updateClock();
+    if (update.status && update.status->mode == mode) {
+        txStatus_ = update.status;
+        busy_ = txStatus_->state != ft8::State::Receiving;
+        automatic_->setCurrentIndex(automatic_->findData(int(txStatus_->automatic)));
+    }
+    updateTxStatus();
     refreshControls();
 }
 

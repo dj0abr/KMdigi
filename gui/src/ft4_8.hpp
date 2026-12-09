@@ -21,6 +21,7 @@ namespace lwkit { enum class EventKind : std::uint8_t; }
 namespace kmdigi {
 
 class AudioInterface;
+class Radio;
 
 struct FtDial {
     qint64 txHz = 0;
@@ -39,14 +40,21 @@ struct FtStation {
 
 struct FtUpdate {
     std::vector<ft8::Event> events;
-    std::optional<ft8::TxTiming> timing;
+    std::optional<ft8::TxStatus> status;
 };
+
+inline bool isLogbookEvent(ft8::Event::Type type)
+{
+    using Type = ft8::Event::Type;
+    return type == Type::LogSaved || type == Type::LogError || type == Type::QrzUploaded ||
+           type == Type::QrzInvalidKey || type == Type::QrzError;
+}
 
 class FtModem final : public Modem {
     Q_OBJECT
 
 public:
-    FtModem(AudioInterface& audio, FtStation station);
+    FtModem(AudioInterface& audio, FtStation station, Radio* radio = nullptr);
     ~FtModem() override;
 
     void enable(ModemPorts ports) override;
@@ -66,12 +74,15 @@ private:
     bool prepareTransmit();
     void poll();
     void pollPlayback();
+    void beginPlayback(const ft8::Playback& tx, bool pttReady);
     void cancelPlayback();
     void report(lwkit::EventKind kind, const QByteArray& message = {});
 
     AudioInterface& audio_;
+    Radio* radio_;
     FtStation station_;
     QString qrzApiKey_;
+    bool qrzKeyChanged_ = false;
     bool stationConfigured_ = false;
     std::uint64_t commandSequence_ = 0;
     std::uint64_t abortRequest_ = 0;
@@ -80,7 +91,7 @@ private:
     ft8::Mode mode_ = ft8::Mode::FT8;
     QTimer timer_;
     std::shared_ptr<ft8::Transceiver> receiver_;
-    std::optional<ft8::TxTiming> timing_;
+    ft8::TxStatus txStatus_;
     std::uint64_t playbackId_ = 0;
     bool started_ = false;
     bool dialLocked_ = false;
@@ -101,6 +112,7 @@ public:
 
 signals:
     void stationChanged(const kmdigi::FtStation& station);
+    void dialRequested(qint64 txHz, qint64 rxHz);
     void commandRequested(const ft8::Command& command);
 
 private:
@@ -114,6 +126,7 @@ private:
     void setDecodeCursor(int row);
     void refreshDecodeCursor();
     void updateClock();
+    void updateTxStatus();
     void addDecode(const ft8::Decode& decode);
     void addActivity(const QString& line);
     void filterDecodes();
@@ -137,7 +150,7 @@ private:
     QLineEdit* text_;
     QPushButton* send_;
     QSettings* settings_ = nullptr;
-    std::optional<ft8::TxTiming> timing_;
+    std::optional<ft8::TxStatus> txStatus_;
     bool canTransmit_ = false;
     bool transmitting_ = false;
     bool busy_ = false;

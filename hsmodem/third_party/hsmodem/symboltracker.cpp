@@ -50,7 +50,6 @@ SYMTRACK* km_symtrack_cccf_create(int          _ftype,
     // create equalizer as default low-pass filter with integer symbol delay (2 samples/symbol)
     q->eq_len = 2 * 4 + 1;
     q->eq = eqlms_cccf_create_lowpass(q->eq_len, 0.45f);
-    q->eq_strategy = q->SYMTRACK_EQ_DD;
 
     // nco and phase-locked loop
     q->nco = nco_crcf_create(LIQUID_VCO);
@@ -168,7 +167,7 @@ void km_symtrack_execute(SYMTRACK* q, liquid_float_complex _x, liquid_float_comp
         // increment number of symbols received
         q->num_syms_rx++;
 
-        // compute equalizer filter output; updating coefficients is dependent upon strategy
+        // compute equalizer filter output
         liquid_float_complex d_hat;
         eqlms_cccf_execute(q->eq, &d_hat);
 

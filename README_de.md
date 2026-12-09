@@ -71,7 +71,7 @@ Der Tab **Weltkarte** zeigt die aktuelle Position, Bodenspur und Ausleuchtzone d
 
 ### Funkgerät am Beispiel des IC-9700
 
-Verbinde den IC-9700 per USB mit dem Rechner. Wähle sein USB-Audiogerät für **Aufnahme** und **Wiedergabe**. Am Funkgerät die USB-Audioausgabe auf **AF** stellen, für Sendebetrieb in **USB-D** den Eingang **DATA MOD** auf **USB**. Die Sendetaste (PTT) bedienst du am Funkgerät oder extern. Für QO-100 brauchst du passende Frequenzumsetzer. [Icom-Handbuch](https://icomuk.co.uk/files/icom/PDF/productManual/IC-9700_ENG_Basic_6.pdf)
+Verbinde den IC-9700 per USB mit dem Rechner. Wähle sein USB-Audiogerät für **Aufnahme** und **Wiedergabe**. Am Funkgerät die USB-Audioausgabe auf **AF** stellen, für Sendebetrieb in **USB-D** den Eingang **DATA MOD** auf **USB**. Die Sendetaste (PTT) kannst du über CAT, am Funkgerät oder extern bedienen. Für QO-100 brauchst du passende Frequenzumsetzer. [Icom-Handbuch](https://icomuk.co.uk/files/icom/PDF/productManual/IC-9700_ENG_Basic_6.pdf)
 
 ### SDR über eine virtuelle Soundkarte
 
@@ -86,6 +86,26 @@ Leite das USB-Audio aus dem SDR über ein virtuelles Audiogerät an KMdigi. Unte
 3. Am Dateiende bleiben die Ergebnisse sichtbar. Für einen weiteren Durchlauf öffne die Datei erneut. Mit **Live-Empfang wiederherstellen** wechselst du zurück zum Audiogerät.
 
 KMdigi speichert das Empfangssignal im Format **WAV, 12 kHz, Mono, 16-Bit-PCM**. Dateien in diesem Format lassen sich auch bei deaktivierten Audiogeräten abspielen.
+
+### Transceiversteuerung für FT4/FT8
+
+Das Linux-AppImage enthält Hamlib mit `rigctld`. Für andere Linux-Builds installierst du Hamlib separat (Debian und Ubuntu: `libhamlib-utils`). Unter Windows kannst du das [Hamlib-Paket für 64 Bit](https://github.com/Hamlib/Hamlib/releases) entpacken und im **Setup → Einstellungen … → Transceiver** die Datei `rigctld.exe` auswählen. Unter Linux genügt ein `rigctld` im Suchpfad.
+
+Öffne den Tab **Transceiver**, lade die Liste und wähle dein Modell, zum Beispiel **Icom IC-9700 (3081)**. Wähle unter **Geräteanschluss** den erkannten CAT-/CI-V-Port, etwa `/dev/ttyUSB0`, `/dev/ttyACM0` oder `COM3`, und stelle die Baudrate passend zum Funkgerät ein. Über **Ports aktualisieren** kannst du neu angeschlossene Geräte erfassen. Eigene Pfade und bei Netzwerkgeräten je nach Hamlib-Treiber auch `Adresse:Port` lassen sich direkt eingeben. Aktiviere die Transceiversteuerung und bestätige mit **OK**. KMdigi startet `rigctld` lokal.
+
+Beim Start und bei einer Bandwahl im Modul **FT4/8** stellt KMdigi die Frequenz am aktuellen VFO und die im Setup gewählte CAT-Betriebsart ein. Für Icom **USB-D** ist **USB-D / DATA-U (PKTUSB)** die Vorgabe. Für Geräte ohne USB-DATA lässt sich **USB** wählen. Die vom Gerät ausgelesenen Werte stehen in der Statusleiste. Für **QO-100** trägst du im Setup die Frequenz in Hz ein, die dein Funkgerät mit dem angeschlossenen Umsetzer tatsächlich einstellen soll.
+
+### PTT über CAT
+
+Aktiviere im Tab **Transceiver** zusätzlich **PTT über CAT**, damit KMdigi den Sender in allen sendefähigen Modi über `rigctld` tastet. Für normales Senden wartet KMdigi auf die CAT-Quittung. Bei FT4/FT8 wird der Befehl vor dem UTC-Slot abgeschickt und der Audiostart folgt dem Slotplan. Eine vorgeschaltete Wasserfall-ID gehört zur selben Tastung. KMdigi schaltet erst nach dem Leeren der Audioausgabe einschließlich der Ausgabepufferzeit auf Empfang.
+
+### Lokale SDR-Steuerung per UDP
+
+Binde den UDP-Empfänger deines SDR-Programms an `127.0.0.1:37028`. KMdigi sendet unabhängig von den Hamlib-Einstellungen an diese feste lokale Adresse.
+
+KMdigi sendet jeweils ein kompaktes UTF-8-JSON-Objekt pro Datagramm. Beim Start sendet KMdigi die gespeicherte Frequenz des zuletzt verwendeten FT4/FT8-Untermodus. Auch bei einer Bandwahl sendet KMdigi die Frequenz in Hz, zum Beispiel `{"frequency_hz":144174000}`. Bei QO-100 erhält das SDR die angezeigte Downlink-Frequenz `10489540000` Hz.
+
+In allen sendefähigen Modi sendet KMdigi `{"ptt":true}` vor dem Sendeton und `{"ptt":false}` nach dem Leeren des Ausgabepuffers. Das SDR kann jedes Feld unabhängig anwenden. Eine Rückmeldung ist nicht erforderlich.
 
 ## Betriebsarten
 

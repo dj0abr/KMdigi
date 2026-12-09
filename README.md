@@ -71,7 +71,7 @@ The **World map** tab shows the current position, ground track and footprint of 
 
 ### Radio with USB audio (IC-9700 example)
 
-Connect the IC-9700 to your computer via USB. Select its USB audio device for both **Capture** and **Playback**. On the radio, set the USB audio output to **AF**. To transmit in **USB-D**, set **DATA MOD** to **USB**. Use the radio's push-to-talk (PTT) control or an external PTT control. For QO-100, you also need suitable frequency converters. [Icom manual](https://icomuk.co.uk/files/icom/PDF/productManual/IC-9700_ENG_Basic_6.pdf)
+Connect the IC-9700 to your computer via USB. Select its USB audio device for both **Capture** and **Playback**. On the radio, set the USB audio output to **AF**. To transmit in **USB-D**, set **DATA MOD** to **USB**. You can control push-to-talk (PTT) via CAT, at the radio, or with an external control. For QO-100, you also need suitable frequency converters. [Icom manual](https://icomuk.co.uk/files/icom/PDF/productManual/IC-9700_ENG_Basic_6.pdf)
 
 ### SDR via a virtual sound card
 
@@ -86,6 +86,26 @@ Route the SDR's upper-sideband (USB) audio to KMdigi through a virtual audio dev
 3. The results stay visible when the file ends. Open the file again to repeat the test, or choose **Return to Live Reception** to switch back to your audio device.
 
 KMdigi records **12 kHz mono 16-bit PCM WAV** files. You can play files in this format with your audio devices disabled.
+
+### Transceiver control for FT4/FT8
+
+The Linux AppImage includes Hamlib with `rigctld`. For other Linux builds, install Hamlib separately (`libhamlib-utils` on Debian and Ubuntu). On Windows, extract the [64-bit Hamlib package](https://github.com/Hamlib/Hamlib/releases) and select `rigctld.exe` under **Setup → Settings … → Transceiver**. On Linux, KMdigi can find `rigctld` on the executable search path.
+
+Load the model list and select your transceiver, for example **Icom IC-9700 (3081)**. Select the detected CAT/CI-V port, such as `/dev/ttyUSB0`, `/dev/ttyACM0`, or `COM3`, and match the radio's baud rate. Use **Refresh ports** to detect newly connected devices. You can also enter a custom path or, for network radios with a compatible Hamlib driver, `address:port`. Enable transceiver control and click **OK**. KMdigi starts `rigctld` locally.
+
+KMdigi sets the current VFO frequency and the configured CAT mode at startup and when you select a band in **FT4/8**. **USB-D / DATA-U (PKTUSB)** is the default for Icom USB-D. Choose **USB** for a radio without USB data mode. The status bar shows the frequency and mode read back from the radio. For **QO-100**, enter the actual radio dial frequency in Hz for your transverter setup.
+
+### PTT via CAT
+
+Enable **PTT via CAT** in the **Transceiver** tab to let KMdigi key the transmitter through `rigctld` in all transmit modes. Ordinary transmissions start after the CAT acknowledgement. For FT4/FT8, KMdigi sends the command ahead of the UTC slot and starts audio on the slot schedule. A waterfall ID and the following transmission share one keying cycle. KMdigi returns to receive after the output queue and device buffer have drained.
+
+### Local SDR control over UDP
+
+Bind your SDR program's UDP listener to `127.0.0.1:37028`. KMdigi sends to this fixed local address independently of the Hamlib settings.
+
+Each datagram contains one compact UTF-8 JSON object. At startup, KMdigi sends the frequency saved for the last selected FT4/FT8 submode. Selecting a band also sends its frequency in Hz, for example `{"frequency_hz":144174000}`. For QO-100 the SDR receives the displayed downlink frequency of `10489540000` Hz.
+
+In every transmit mode KMdigi sends `{"ptt":true}` before the transmit audio and `{"ptt":false}` after the output buffer drains. Apply each field independently. The SDR can receive the commands without sending a reply.
 
 ## Operating modes
 

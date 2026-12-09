@@ -1,10 +1,12 @@
 #include "ft4_8.hpp"
 
 #include "audio_interface.hpp"
+#include "radio.hpp"
 
 #include <lwkit/ModuleEvent.hpp>
 
 #include <QDir>
+#include <QPointer>
 #include <QStandardPaths>
 
 #include <array>
@@ -20,8 +22,8 @@ using lwkit::EventKind;
 static_assert(ft8::sample_rate == kmaudio::wire::sampleRate);
 } // namespace
 
-FtModem::FtModem(AudioInterface& audio, FtStation station)
-    : audio_(audio), station_(std::move(station))
+FtModem::FtModem(AudioInterface& audio, FtStation station, Radio* radio)
+    : audio_(audio), radio_(radio), station_(std::move(station))
 {
     timer_.setTimerType(Qt::PreciseTimer);
     timer_.setInterval(8);
@@ -47,6 +49,7 @@ void FtModem::startReceiver()
 {
     ft8::Config config;
     config.mode = mode_;
+    if (radio_) config.ptt_lead_ms = 350;
     config.callsign = station_.callsign.toStdString();
     config.locator = station_.locator.toStdString();
     config.tx_hz = station_.audioHz;
@@ -79,8 +82,9 @@ void FtModem::startReceiver()
         receiver_->stop();
     }
     receiver_ = std::move(receiver);
+    qrzKeyChanged_ = false;
     abortRequest_ = transmitRequest_ = 0;
-    timing_.reset();
+    txStatus_ = {};
     dialLocked_ = false;
     stationConfigured_ = !config.callsign.empty();
     audio_.setTimedAudio([receiver = std::weak_ptr(receiver_)](
@@ -94,6 +98,7 @@ void FtModem::startReceiver()
 void FtModem::disable() noexcept
 {
     timer_.stop();
+    cancelPlayback();
     if (receiver_) {
         audio_.setTimedAudio({});
         receiver_->stop();
@@ -108,12 +113,12 @@ void FtModem::setStation(FtStation station)
     const bool dialChanged = station.dial != station_.dial;
     // Keep an active exchange on its original dial frequencies. Satellite metadata
     // is part of libft8's logbook configuration, so a change opens a fresh receiver.
-    if (dialChanged && (playbackId_ || timing_ || dialLocked_ || abortRequest_ || transmitRequest_)) {
+    if (dialChanged && (playbackId_ || txStatus_.timing || dialLocked_ || abortRequest_ || transmitRequest_)) {
         pendingStation_ = std::move(station);
         return;
     }
     pendingStation_.reset();
-    if (playbackId_ || timing_) return;
+    if (playbackId_ || txStatus_.timing) return;
     if (!dialChanged && station_.callsign == station.callsign && station_.locator == station.locator) {
         if (station_.audioHz != station.audioHz) {
             Command command(Type::SetTxFrequency);
@@ -134,8 +139,9 @@ void FtModem::setStation(FtStation station)
 
 void FtModem::setQrzApiKey(const QString& key)
 {
-    // libft8 takes the key at construction. Leave any active exchange running.
+    if (qrzApiKey_ == key) return;
     qrzApiKey_ = key;
+    qrzKeyChanged_ = true;
 }
 
 void FtModem::setReceiveMode(int mode)
@@ -201,6 +207,7 @@ void FtModem::cancelPlayback()
     audio_.cancelScheduledPlayback();
     playbackId_ = 0;
     started_ = false;
+    if (radio_) radio_->finishPtt();
     report(EventKind::txAborted);
 }
 
@@ -223,8 +230,30 @@ void FtModem::pollPlayback()
                                  {}, message.toStdString()});
         playbackId_ = 0;
         started_ = false;
+        if (radio_) radio_->finishPtt();
         report(ok ? EventKind::txFinished : EventKind::txFailed, message.toUtf8());
     }
+}
+
+void FtModem::beginPlayback(const ft8::Playback& tx, bool pttReady)
+{
+    if (playbackId_ != tx.id) return;
+    QString error;
+    if (pttReady) {
+        try {
+            if (audio_.schedulePlayback({tx.id, tx.audio_start, tx.latest_audio_start, tx.ptt_deadline},
+                                        tx.frame->samples.data(), tx.frame->samples.size())) return;
+            error = tr("FT4/8-Audio konnte nicht rechtzeitig eingeplant werden.");
+        } catch (const std::exception& failure) {
+            error = QString::fromUtf8(failure.what());
+        }
+    } else {
+        error = tr("FT4/8: PTT konnte nicht rechtzeitig gestartet werden.");
+    }
+    playbackId_ = 0;
+    receiver_->report_radio({tx.id, ft8::RadioReport::Status::Failed, {}, error.toStdString()});
+    if (pttReady && radio_) radio_->finishPtt();
+    report(EventKind::txFailed, error.toUtf8());
 }
 
 void FtModem::poll()
@@ -237,41 +266,35 @@ void FtModem::poll()
             continue;
         }
         if (abortRequest_ || tx.mode != mode_) continue;
-        const auto failure = [&](const QString& message) {
-            receiver_->report_radio({tx.id, ft8::RadioReport::Status::Failed, {}, message.toStdString()});
-            report(EventKind::txFailed, message.toUtf8());
-        };
-        try {
-            if (!audio_.schedulePlayback({tx.id, tx.audio_start, tx.latest_audio_start, tx.ptt_deadline},
-                                         tx.frame->samples.data(), tx.frame->samples.size())) {
-                failure(tr("FT4/8-Audio konnte nicht rechtzeitig eingeplant werden."));
-                continue;
-            }
-        } catch (const std::exception& error) {
-            failure(QString::fromUtf8(error.what()));
-            continue;
-        }
         playbackId_ = tx.id;
         started_ = false;
+        if (radio_) {
+            radio_->keyPtt([self = QPointer<FtModem>(this), tx](bool ready) {
+                if (self) self->beginPlayback(tx, ready);
+            }, tx.latest_audio_start);
+        } else {
+            beginPlayback(tx, true);
+        }
     }
 
-    auto [events, timing] = receiver_->take_events_with_timing();
+    auto [events, status] = receiver_->take_events_with_status();
     using Event = ft8::Event::Type;
     for (const auto& event : events) {
         if (event.type == Event::CommandApplied || event.type == Event::CommandRejected) {
             if (event.request_id == abortRequest_) abortRequest_ = 0;
             if (event.request_id == transmitRequest_) transmitRequest_ = 0;
         }
-        if (event.type != Event::LogSaved && event.type != Event::LogError &&
-            event.type != Event::QrzUploaded && event.type != Event::QrzError) {
+        if (!isLogbookEvent(event.type)) {
             dialLocked_ = event.state != ft8::State::Receiving || event.automatic != ft8::AutoMode::Off;
         }
     }
-    if (!events.empty() || timing != timing_) {
-        timing_ = timing;
-        emit updated({std::move(events), timing});
+    if (!events.empty() || status != txStatus_) {
+        txStatus_ = std::move(status);
+        emit updated({std::move(events), txStatus_});
     }
-    if (pendingStation_ && !playbackId_ && !timing_ && !dialLocked_ && !abortRequest_ && !transmitRequest_) {
+    if (playbackId_ || txStatus_.timing || dialLocked_ || abortRequest_ || transmitRequest_ ||
+        (radio_ && radio_->pttPhase_ != Radio::PttPhase::idle)) return;
+    if (pendingStation_) {
         auto station = std::move(*pendingStation_);
         pendingStation_.reset();
         try {
@@ -279,6 +302,15 @@ void FtModem::poll()
         } catch (const std::exception& error) {
             report(EventKind::notice, tr("FT4/8: Frequenz konnte nicht übernommen werden (%1).")
                                          .arg(QString::fromUtf8(error.what())).toUtf8());
+        }
+    }
+    if (qrzKeyChanged_) {
+        // libft8 reads the key at construction. Reopen only when the radio is idle.
+        qrzKeyChanged_ = false;
+        try {
+            startReceiver();
+        } catch (const std::exception&) {
+            report(EventKind::notice, tr("FT4/8: QRZ.com-API-Schlüssel konnte nicht übernommen werden.").toUtf8());
         }
     }
 }

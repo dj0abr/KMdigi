@@ -23,7 +23,7 @@ class MainWindow final : public QMainWindow {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget* parent = nullptr);
+    explicit MainWindow(quint16 sdrUdpPort, QWidget* parent = nullptr);
     ~MainWindow() override;
 
 signals:
@@ -45,6 +45,7 @@ private:
     UiLanguage language_;
     UiText radioStatus_;
     UiText captureNote_;
+    UiText rigStatus_;
     QThread thread_;
     Radio* radio_;
     QComboBox* selector_;
@@ -63,6 +64,7 @@ private:
     QLabel* state_;
     QLabel* audioFileState_;
     SetupDialog* setup_;
+    QLabel* rigState_;
     QString activeMode_;
     QString setupMode_;
     QString captureKey_;

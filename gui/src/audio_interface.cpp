@@ -284,6 +284,16 @@ void AudioInterface::cancelScheduledPlayback()
     if (worker_) worker_->cancelScheduledPlayback();
 }
 
+void AudioInterface::finishPlayback()
+{
+    if (worker_) worker_->finishPlayback();
+}
+
+bool AudioInterface::playbackPending() const
+{
+    return worker_ && worker_->playbackPending();
+}
+
 void AudioInterface::readEvent(const QByteArray& packet)
 {
     lwkit::ModuleEvent event{};

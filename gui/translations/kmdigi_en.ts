@@ -88,6 +88,10 @@
     <context>
         <name>kmdigi::SetupDialog</name>
         <message>
+            <source>Transceiver</source>
+            <translation>Transceiver</translation>
+        </message>
+        <message>
             <source>Systemstandard</source>
             <translation>System default</translation>
         </message>
@@ -146,6 +150,14 @@
         <message>
             <source>QRZ.com-API-Schlüssel</source>
             <translation>QRZ.com API key</translation>
+        </message>
+        <message>
+            <source>API-Schlüssel einblenden</source>
+            <translation>Show API key</translation>
+        </message>
+        <message>
+            <source>API-Schlüssel verdecken</source>
+            <translation>Hide API key</translation>
         </message>
         <message>
             <source>Aufnahme</source>
@@ -579,6 +591,30 @@ Tune the beacon center to the 1500 Hz marker.</translation>
     </context>
     <context>
         <name>kmdigi::Radio</name>
+        <message>
+            <source>SDR-UDP: %1</source>
+            <translation>SDR UDP: %1</translation>
+        </message>
+        <message>
+            <source>SDR-PTT AUS konnte nicht gesendet werden. Sender prüfen.</source>
+            <translation>Could not send SDR PTT OFF. Check the transmitter.</translation>
+        </message>
+        <message>
+            <source>Audioausgabe konnte nicht beendet werden.</source>
+            <translation>Could not finish audio output.</translation>
+        </message>
+        <message>
+            <source>PTT AUS wurde nicht bestätigt. Sender prüfen.</source>
+            <translation>PTT OFF was not confirmed. Check the transmitter.</translation>
+        </message>
+        <message>
+            <source>Senden: PTT konnte nicht gestartet werden.</source>
+            <translation>Transmit: Could not start PTT.</translation>
+        </message>
+        <message>
+            <source>Sendestart abgebrochen.</source>
+            <translation>Transmit start cancelled.</translation>
+        </message>
         <message>
             <source>Audiothread · libKMaudio · %1</source>
             <translation>Audio thread · libKMaudio · %1</translation>
@@ -1110,6 +1146,14 @@ Tune the beacon center to the 1500 Hz marker.</translation>
     <context>
         <name>kmdigi::FtModem</name>
         <message>
+            <source>FT4/8: QRZ.com-API-Schlüssel konnte nicht übernommen werden.</source>
+            <translation>FT4/8: Could not apply the QRZ.com API key.</translation>
+        </message>
+        <message>
+            <source>FT4/8: PTT konnte nicht rechtzeitig gestartet werden.</source>
+            <translation>FT4/8: Could not start PTT in time.</translation>
+        </message>
+        <message>
             <source>FT4/8: Frequenz konnte nicht übernommen werden (%1).</source>
             <translation>FT4/8: Could not apply the frequency (%1).</translation>
         </message>
@@ -1136,6 +1180,66 @@ Tune the beacon center to the 1500 Hz marker.</translation>
     </context>
     <context>
         <name>kmdigi::FtPage</name>
+        <message>
+            <source>QRZ: Ungültiger Logbook-API-Schlüssel.</source>
+            <translation>QRZ: Invalid logbook API key.</translation>
+        </message>
+        <message>
+            <source>Warte auf CQ oder Direktanruf</source>
+            <translation>Waiting for CQ or a direct call</translation>
+        </message>
+        <message>
+            <source>Empfang</source>
+            <translation>Receiving</translation>
+        </message>
+        <message>
+            <source>Warte auf Antwort auf CQ</source>
+            <translation>Waiting for a CQ reply</translation>
+        </message>
+        <message>
+            <source>CQ-Ruf</source>
+            <translation>Calling CQ</translation>
+        </message>
+        <message>
+            <source>Rapport erwartet</source>
+            <translation>Waiting for a signal report</translation>
+        </message>
+        <message>
+            <source>R-Rapport erwartet</source>
+            <translation>Waiting for a roger report</translation>
+        </message>
+        <message>
+            <source>Bestätigung erwartet</source>
+            <translation>Waiting for acknowledgement</translation>
+        </message>
+        <message>
+            <source>QSO-Abschluss</source>
+            <translation>Closing QSO</translation>
+        </message>
+        <message>
+            <source>Sendet · %1</source>
+            <translation>Transmitting · %1</translation>
+        </message>
+        <message>
+            <source>Ziel %1</source>
+            <translation>To %1</translation>
+        </message>
+        <message>
+            <source>%1. Wiederholung</source>
+            <translation>Retry %1</translation>
+        </message>
+        <message>
+            <source>Erstversuch</source>
+            <translation>First attempt</translation>
+        </message>
+        <message>
+            <source>Frühester TX-Slot: %1 UTC</source>
+            <translation>Earliest TX slot: %1 UTC</translation>
+        </message>
+        <message>
+            <source>Bei ausbleibender Antwort · %1</source>
+            <translation>If no reply · %1</translation>
+        </message>
         <message>
             <source>Frequenz</source>
             <translation>Frequency</translation>
@@ -1579,6 +1683,172 @@ End %4</translation>
                 <numerusform>%n match</numerusform>
                 <numerusform>%n matches</numerusform>
             </translation>
+        </message>
+    </context>
+    <context>
+        <name>kmdigi::RigSetup</name>
+        <message>
+            <source>PTT über CAT</source>
+            <translation>PTT via CAT</translation>
+        </message>
+        <message>
+            <source>rigctld auswählen</source>
+            <translation>Select rigctld</translation>
+        </message>
+        <message>
+            <source>rigctld konnte nicht gestartet werden (%1).</source>
+            <translation>Could not start rigctld (%1).</translation>
+        </message>
+        <message>
+            <source>Transceiversteuerung aktivieren</source>
+            <translation>Enable transceiver control</translation>
+        </message>
+        <message>
+            <source>rigctld-Programm</source>
+            <translation>rigctld executable</translation>
+        </message>
+        <message>
+            <source>Durchsuchen …</source>
+            <translation>Browse …</translation>
+        </message>
+        <message>
+            <source>Transceivermodell</source>
+            <translation>Transceiver model</translation>
+        </message>
+        <message>
+            <source>Liste laden</source>
+            <translation>Load list</translation>
+        </message>
+        <message>
+            <source>Geräteanschluss</source>
+            <translation>Device port</translation>
+        </message>
+        <message>
+            <source>Port auswählen oder eingeben</source>
+            <translation>Select or enter a port</translation>
+        </message>
+        <message>
+            <source>Ports aktualisieren</source>
+            <translation>Refresh ports</translation>
+        </message>
+        <message>
+            <source>Serieller Port oder, bei Netzwerkgeräten, Adresse:Port.</source>
+            <translation>Serial port or, for network radios, address:port.</translation>
+        </message>
+        <message>
+            <source>Baudrate</source>
+            <translation>Baud rate</translation>
+        </message>
+        <message>
+            <source>CAT-Betriebsart für FT4/FT8</source>
+            <translation>CAT mode for FT4/FT8</translation>
+        </message>
+        <message>
+            <source>QO-100 CAT-Frequenz (Hz)</source>
+            <translation>QO-100 CAT frequency (Hz)</translation>
+        </message>
+        <message>
+            <source>Optional, Frequenz am Funkgerät</source>
+            <translation>Optional, frequency at the radio</translation>
+        </message>
+        <message>
+            <source>Modell auswählen</source>
+            <translation>Select a model</translation>
+        </message>
+        <message>
+            <source>Gerätestandard</source>
+            <translation>Radio default</translation>
+        </message>
+        <message>
+            <source>USB-D / DATA-U (PKTUSB)</source>
+            <translation>USB-D / DATA-U (PKTUSB)</translation>
+        </message>
+        <message>
+            <source>Transceivermodelle werden geladen …</source>
+            <translation>Loading transceiver models …</translation>
+        </message>
+        <message>
+            <source>rigctld hat keine Transceivermodelle geliefert.</source>
+            <translation>rigctld returned no transceiver models.</translation>
+        </message>
+        <message>
+            <source>Liste laden und ein Transceivermodell auswählen.</source>
+            <translation>Load the list and select a transceiver model.</translation>
+        </message>
+    </context>
+    <context>
+        <name>kmdigi::RigControl</name>
+        <message>
+            <source>CAT-PTT konnte nicht eingeschaltet werden (Hamlib %1).</source>
+            <translation>Could not turn CAT PTT on (Hamlib %1).</translation>
+        </message>
+        <message>
+            <source>CAT-PTT konnte nicht ausgeschaltet werden (Hamlib %1).</source>
+            <translation>Could not turn CAT PTT off (Hamlib %1).</translation>
+        </message>
+        <message>
+            <source>rigctld antwortet nicht.</source>
+            <translation>rigctld is not responding.</translation>
+        </message>
+        <message>
+            <source>rigctld-Verbindung getrennt.</source>
+            <translation>Disconnected from rigctld.</translation>
+        </message>
+        <message>
+            <source>rigctld konnte nicht gestartet werden (%1).</source>
+            <translation>Could not start rigctld (%1).</translation>
+        </message>
+        <message>
+            <source>rigctld wurde beendet.</source>
+            <translation>rigctld exited.</translation>
+        </message>
+        <message>
+            <source>rigctld wurde beendet (%1).</source>
+            <translation>rigctld exited (%1).</translation>
+        </message>
+        <message>
+            <source>Kein TCP-Port für rigctld verfügbar.</source>
+            <translation>No TCP port available for rigctld.</translation>
+        </message>
+        <message>
+            <source>rigctld wird verbunden …</source>
+            <translation>Connecting to rigctld …</translation>
+        </message>
+        <message>
+            <source>CAT getrennt</source>
+            <translation>CAT disconnected</translation>
+        </message>
+        <message>
+            <source>Zeitüberschreitung beim Verbindungsaufbau zu rigctld.</source>
+            <translation>Connection to rigctld timed out.</translation>
+        </message>
+        <message>
+            <source>Zeitüberschreitung bei rigctld (%1).</source>
+            <translation>rigctld timed out (%1).</translation>
+        </message>
+        <message>
+            <source>Für QO-100 die CAT-Frequenz des Funkgeräts im Setup eintragen.</source>
+            <translation>Enter the radio CAT frequency for QO-100 in Settings.</translation>
+        </message>
+        <message>
+            <source>Ungültige Antwort von rigctld.</source>
+            <translation>Invalid response from rigctld.</translation>
+        </message>
+        <message>
+            <source>CAT-Frequenz konnte nicht gesetzt werden (Hamlib %1).</source>
+            <translation>Could not set CAT frequency (Hamlib %1).</translation>
+        </message>
+        <message>
+            <source>CAT-Betriebsart konnte nicht gesetzt werden (Hamlib %1).</source>
+            <translation>Could not set CAT mode (Hamlib %1).</translation>
+        </message>
+        <message>
+            <source>%1 Hz</source>
+            <translation>%1 Hz</translation>
+        </message>
+        <message>
+            <source>CAT: %1 · %2</source>
+            <translation>CAT: %1 · %2</translation>
         </message>
     </context>
 </TS>
