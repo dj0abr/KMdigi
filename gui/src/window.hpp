@@ -17,7 +17,7 @@ class QVBoxLayout;
 
 namespace kmdigi {
 
-class AudioSetup;
+class SetupDialog;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -35,6 +35,7 @@ signals:
 private:
     void showMode(const QString& id, bool audioRunning, bool ready, bool canTransmit,
                   bool transmitting, bool waterfallIdActive = false);
+    bool canChangeAudioSource() const;
     void updateAudioFileControls();
     void updateOverlayAction();
     void showAbout();
@@ -49,8 +50,6 @@ private:
     QComboBox* selector_;
     QCheckBox* waterfallId_;
     QWidget* txControls_;
-    QAction* setupAction_;
-    QAction* averagingAction_;
     QAction* overlayAction_;
     QAction* recordAudioAction_;
     QAction* stopRecordingAction_;
@@ -63,8 +62,9 @@ private:
     Waterfall* waterfall_;
     QLabel* state_;
     QLabel* audioFileState_;
-    AudioSetup* setup_;
+    SetupDialog* setup_;
     QString activeMode_;
+    QString setupMode_;
     QString captureKey_;
     QString activeCapture_;
     QString playbackKey_;

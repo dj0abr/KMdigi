@@ -4,9 +4,9 @@
 #include "sat_map_page.hpp"
 #include "sat_tracker_page.hpp"
 #include "settings.hpp"
+#include "setup_dialog.hpp"
 
 #include <QAction>
-#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -58,102 +58,7 @@ bool saveReceivedImage(const QString& directory, const QString& mode, const QIma
     return file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit();
 }
 
-void populateDevices(QComboBox& box, const QStringList& devices, const QString& selection)
-{
-    box.clear();
-    box.addItem(QCoreApplication::translate("kmdigi::AudioSetup", "Systemstandard"), defaultDeviceKey);
-    box.addItem(QCoreApplication::translate("kmdigi::AudioSetup", "Deaktiviert"), disabledDeviceKey);
-
-    for (const auto& name : devices) {
-        const auto key = deviceNamePrefix + name;
-        if (devices.count(name) == 1) {
-            box.addItem(name, key);
-        }
-    }
-    auto index = box.findData(selection);
-    if (index < 0) {
-        box.addItem(QCoreApplication::translate("kmdigi::AudioSetup", "%1 · nicht eindeutig verfügbar")
-                        .arg(selection.mid(deviceNamePrefix.size())), selection);
-        index = box.count() - 1;
-    }
-    box.setCurrentIndex(index);
-}
-
 } // namespace
-
-class AudioSetup final : public QDialog {
-    Q_DECLARE_TR_FUNCTIONS(kmdigi::AudioSetup)
-
-public:
-    explicit AudioSetup(QWidget* parent) : QDialog(parent), capture_(new QComboBox),
-        playback_(new QComboBox), refresh_(new QPushButton)
-    {
-        setMinimumWidth(450);
-        auto* layout = new QVBoxLayout(this);
-        auto* form = new QFormLayout;
-        capture_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        playback_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        auto* captureLabel = new QLabel;
-        auto* playbackLabel = new QLabel;
-        form->addRow(captureLabel, capture_);
-        form->addRow(playbackLabel, playback_);
-        layout->addLayout(form);
-        layout->addWidget(refresh_, 0, Qt::AlignLeft);
-        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-        layout->addWidget(buttons);
-        retranslateOnLanguageChange(this, [this, captureLabel, playbackLabel] {
-            setWindowTitle(tr("Audio-Einstellungen"));
-            captureLabel->setText(tr("Aufnahme"));
-            playbackLabel->setText(tr("Wiedergabe"));
-            refresh_->setText(tr("Geräte aktualisieren"));
-            if (isVisible()) {
-                captureKey_ = captureKey();
-                playbackKey_ = playbackKey();
-            }
-            updateChoices();
-        });
-    }
-
-    void showChoices(const QString& capture, const QString& playback)
-    {
-        captureKey_ = capture;
-        playbackKey_ = playback;
-        updateChoices();
-        open();
-    }
-
-    void setDevices(const QStringList& capture, const QStringList& playback)
-    {
-        if (isVisible()) {
-            captureKey_ = captureKey();
-            playbackKey_ = playbackKey();
-        }
-        captureNames_ = capture;
-        playbackNames_ = playback;
-        updateChoices();
-    }
-
-    auto refreshButton() const { return refresh_; }
-    QString captureKey() const { return capture_->currentData().toString(); }
-    QString playbackKey() const { return playback_->currentData().toString(); }
-
-private:
-    void updateChoices()
-    {
-        populateDevices(*capture_, captureNames_, captureKey_);
-        populateDevices(*playback_, playbackNames_, playbackKey_);
-    }
-
-    QComboBox* capture_;
-    QComboBox* playback_;
-    QPushButton* refresh_;
-    QStringList captureNames_;
-    QStringList playbackNames_;
-    QString captureKey_ = defaultDeviceKey;
-    QString playbackKey_ = defaultDeviceKey;
-};
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLanguage(settings_)),
     radioStatus_([] { return tr("Audio wird gestartet …"); }),
@@ -164,7 +69,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     digitalPage_(new QWidget), digitalLayout_(new QVBoxLayout(digitalPage_)),
     workspace_(new QStackedWidget), waterfallPanel_(new QFrame),
     waterfall_(new Waterfall(settings_)), state_(new QLabel), audioFileState_(new QLabel),
-    setup_(new AudioSetup(this))
+    setup_(new SetupDialog(this))
 {
     setWindowTitle(QStringLiteral("KMdigi - Satellite Tracking & Digital Modes"));
     setMinimumSize(710, 540);
@@ -229,52 +134,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     connect(liveAudioAction_, &QAction::triggered, radio_, &Radio::returnToLiveAudio, Qt::QueuedConnection);
 
     auto* setupMenu = menuBar()->addMenu(QString{});
-    setupAction_ = setupMenu->addAction(QString{});
-    setupAction_->setObjectName(QStringLiteral("audioSetup"));
-    auto* observerSetupAction = setupMenu->addAction(QString{});
-    observerSetupAction->setObjectName(QStringLiteral("satObserverSetup"));
-    averagingAction_ = setupMenu->addAction(QString{});
-    averagingAction_->setObjectName(QStringLiteral("spectrumAveraging"));
-    averagingAction_->setCheckable(true);
-    auto* languageMenu = setupMenu->addMenu(QString{});
-    languageMenu->setObjectName(QStringLiteral("languageMenu"));
-    auto* languages = new QActionGroup(languageMenu);
-    const auto currentLanguage = uiLanguage(settings_);
-    const auto addLanguage = [&](const QString& label, const QString& code) {
-        auto* action = languageMenu->addAction(label);
-        languages->addAction(action);
-        action->setCheckable(true);
-        action->setData(code);
-        action->setChecked(code == currentLanguage);
-    };
-    addLanguage(QStringLiteral("Deutsch"), QStringLiteral("de"));
-    addLanguage(QStringLiteral("English"), QStringLiteral("en"));
-    connect(languages, &QActionGroup::triggered, this, [this](QAction* action) {
-        const auto language = action->data().toString();
-        settings_.setValue(settings::language, language);
-        language_.setLanguage(language);
-    });
-    connect(averagingAction_, &QAction::toggled, this, [this](bool enabled) {
-        const auto id = activeMode_;
-        settings_.setValue(settings::waterfallAveraging + id, enabled);
-        QMetaObject::invokeMethod(radio_, [radio = radio_, id, enabled] {
-            radio->setSpectrumAveraging(id, enabled);
-        }, Qt::QueuedConnection);
-    });
-    connect(setupAction_, &QAction::triggered, this, [this] {
-        setup_->refreshButton()->setEnabled(!audioRunning_);
-        setup_->showChoices(captureKey_, playbackKey_);
-        QMetaObject::invokeMethod(radio_, &Radio::listDevices, Qt::QueuedConnection);
-    });
+    setupMenu->setObjectName(QStringLiteral("setupMenu"));
+    auto* setupAction = setupMenu->addAction(QString{});
+    setupAction->setObjectName(QStringLiteral("openSetup"));
     connect(setup_->refreshButton(), &QPushButton::clicked, radio_, &Radio::listDevices,
             Qt::QueuedConnection);
-    connect(setup_, &QDialog::accepted, this, [this] {
-        const auto capture = setup_->captureKey();
-        const auto playback = setup_->playbackKey();
-        QMetaObject::invokeMethod(radio_, [this, capture, playback] {
-            radio_->applyDevices(capture, playback);
-        }, Qt::QueuedConnection);
-    });
 
     auto* helpMenu = menuBar()->addMenu(QString{});
     helpMenu->setObjectName(QStringLiteral("helpMenu"));
@@ -359,6 +223,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     waterfallLayout->setSpacing(0);
     waterfallLayout->addWidget(waterfall_, 1);
 
+    radio_->setQrzApiKey(settings_.value(settings::qrzApiKey).toString());
     radio_->moveToThread(&thread_);
     connect(&thread_, &QThread::finished, radio_, &QObject::deleteLater);
     for (const auto& mode : modes()) {
@@ -441,7 +306,47 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     const int mapTab = tabs->addTab(mapPage, QString());
     connect(trackerPage, &SatTrackerPage::mapChanged, mapPage, &SatMapPage::setSatellite);
     connect(mapPage, &SatMapPage::observerLocationSelected, trackerPage, &SatTrackerPage::setObserverCoordinates);
-    connect(observerSetupAction, &QAction::triggered, trackerPage, &SatTrackerPage::editObserver);
+    connect(setupAction, &QAction::triggered, this, [this, trackerPage] {
+        setupMode_ = activeMode_;
+        const auto observer = trackerPage->observerLocation();
+        const auto* mode = findMode(setupMode_);
+        setup_->showChoices({captureKey_, playbackKey_, uiLanguage(settings_),
+                             settings_.value(settings::qrzApiKey).toString(),
+                             observer.latitude, observer.longitude, observer.altitudeM,
+                             mode && spectrumAveraging(*mode)}, canChangeAudioSource(), !audioRunning_);
+        QMetaObject::invokeMethod(radio_, &Radio::listDevices, Qt::QueuedConnection);
+    });
+    connect(setup_, &QDialog::accepted, this, [this, trackerPage] {
+        const auto values = setup_->values();
+        trackerPage->setObserverLocation(values.latitude, values.longitude, values.altitudeM);
+
+        if (const auto* mode = findMode(setupMode_); mode && values.spectrumAveraging != spectrumAveraging(*mode)) {
+            settings_.setValue(settings::waterfallAveraging + setupMode_, values.spectrumAveraging);
+            QMetaObject::invokeMethod(radio_, [radio = radio_, id = setupMode_, enabled = values.spectrumAveraging] {
+                radio->setSpectrumAveraging(id, enabled);
+            }, Qt::QueuedConnection);
+        }
+        if (values.qrzApiKey != settings_.value(settings::qrzApiKey).toString()) {
+            if (values.qrzApiKey.isEmpty()) {
+                settings_.remove(settings::qrzApiKey);
+            } else {
+                settings_.setValue(settings::qrzApiKey, values.qrzApiKey);
+            }
+            QMetaObject::invokeMethod(radio_, [radio = radio_, key = values.qrzApiKey] {
+                radio->setQrzApiKey(key);
+            }, Qt::QueuedConnection);
+        }
+        if (canChangeAudioSource() && (values.captureKey != captureKey_ || values.playbackKey != playbackKey_ ||
+                                       (!audioRunning_ && setup_->audioPageSelected()))) {
+            QMetaObject::invokeMethod(radio_, [radio = radio_, capture = values.captureKey, playback = values.playbackKey] {
+                radio->applyDevices(capture, playback);
+            }, Qt::QueuedConnection);
+        }
+        if (values.language != uiLanguage(settings_)) {
+            settings_.setValue(settings::language, values.language);
+            language_.setLanguage(values.language);
+        }
+    });
     trackerPage->publishMap();
     setCentralWidget(tabs);
 
@@ -514,7 +419,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         radioStatus_ = status;
         state_->setText(radioStatus_());
     });
-    connect(radio_, &Radio::devicesChanged, setup_, &AudioSetup::setDevices);
+    connect(radio_, &Radio::devicesChanged, setup_, &SetupDialog::setDevices);
     connect(radio_, &Radio::devicesApplied, this, [this](const QString& capture, const QString& playback) {
         captureKey_ = capture;
         playbackKey_ = playback;
@@ -545,8 +450,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         emit levelRequested(percent);
     });
 
-    retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, audioMenu, setupMenu, languageMenu, helpMenu,
-                                       aboutAction, observerSetupAction, moduleLabel, tabs, digitalTab, trackerTab, mapTab,
+    retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, audioMenu, setupMenu, setupAction, helpMenu,
+                                       aboutAction, moduleLabel, tabs, digitalTab, trackerTab, mapTab,
                                        level, levelLabel, levelValue, rxLevel, rxLabel, rxValue] {
         setLocale(QLocale());
         tabs->setTabText(digitalTab, tr("Digitale Betriebsarten"));
@@ -564,10 +469,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         setupMenu->setTitle(tr("&Setup"));
         helpMenu->setTitle(tr("&Hilfe"));
         aboutAction->setText(tr("Über KMdigi …"));
-        setupAction_->setText(tr("Audio-Einstellungen …"));
-        observerSetupAction->setText(tr("Beobachterstandort …"));
-        averagingAction_->setText(tr("FFT-Mittelung"));
-        languageMenu->setTitle(tr("&Sprache"));
+        setupAction->setText(tr("Einstellungen …"));
         moduleLabel->setText(tr("&Modul"));
         waterfallId_->setText(tr("Wasserfall-ID"));
         waterfallId_->setToolTip(tr("Betriebsart und Sendemodus vor der Sendung als Wasserfalltext ankündigen."));
@@ -623,8 +525,6 @@ void MainWindow::showMode(const QString& id, bool audioRunning, bool ready, bool
             }
         }
         activeMode_ = id;
-        const QSignalBlocker blockAveraging(averagingAction_);
-        averagingAction_->setChecked(spectrumAveraging(*mode));
         workspace_->setCurrentIndex(index);
         auto* page = static_cast<ModePage*>(workspace_->currentWidget());
         const bool kgstv = id == QStringLiteral("kgstv");
@@ -664,14 +564,19 @@ void MainWindow::showMode(const QString& id, bool audioRunning, bool ready, bool
     updateOverlayAction();
 }
 
+bool MainWindow::canChangeAudioSource() const
+{
+    return !replaying_ && !recording_ && !transmitting_;
+}
+
 void MainWindow::updateAudioFileControls()
 {
-    const bool canChangeSource = !replaying_ && !recording_ && !transmitting_;
+    const bool canChangeSource = canChangeAudioSource();
     recordAudioAction_->setEnabled(canChangeSource && canRecord_);
     stopRecordingAction_->setEnabled(recording_);
     replayAudioAction_->setEnabled(!recording_ && !transmitting_);
     liveAudioAction_->setEnabled(replaying_);
-    setupAction_->setEnabled(canChangeSource);
+    setup_->setAudioAvailability(canChangeSource, !audioRunning_);
     txControls_->setEnabled(!replaying_);
     if (const auto* mode = findMode(activeMode_)) {
         waterfallId_->setEnabled(mode->waterfallIdLabel && !replaying_ && !transmitting_);

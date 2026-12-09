@@ -86,7 +86,7 @@
         </message>
     </context>
     <context>
-        <name>kmdigi::AudioSetup</name>
+        <name>kmdigi::SetupDialog</name>
         <message>
             <source>Systemstandard</source>
             <translation>System default</translation>
@@ -104,8 +104,48 @@
             <translation>Refresh devices</translation>
         </message>
         <message>
-            <source>Audio-Einstellungen</source>
-            <translation>Audio Settings</translation>
+            <source>Einstellungen</source>
+            <translation>Settings</translation>
+        </message>
+        <message>
+            <source>Audio</source>
+            <translation>Audio</translation>
+        </message>
+        <message>
+            <source>Beobachterstandort</source>
+            <translation>Observer location</translation>
+        </message>
+        <message>
+            <source>Oberfläche</source>
+            <translation>Interface</translation>
+        </message>
+        <message>
+            <source>Logbuch</source>
+            <translation>Logbook</translation>
+        </message>
+        <message>
+            <source>Breite</source>
+            <translation>Latitude</translation>
+        </message>
+        <message>
+            <source>Länge</source>
+            <translation>Longitude</translation>
+        </message>
+        <message>
+            <source>Höhe</source>
+            <translation>Altitude</translation>
+        </message>
+        <message>
+            <source>Sprache</source>
+            <translation>Language</translation>
+        </message>
+        <message>
+            <source>FFT-Mittelung der gewählten Betriebsart</source>
+            <translation>FFT averaging for the selected mode</translation>
+        </message>
+        <message>
+            <source>QRZ.com-API-Schlüssel</source>
+            <translation>QRZ.com API key</translation>
         </message>
         <message>
             <source>Aufnahme</source>
@@ -355,20 +395,8 @@
             <translation>&amp;Setup</translation>
         </message>
         <message>
-            <source>Audio-Einstellungen …</source>
-            <translation>Audio Settings …</translation>
-        </message>
-        <message>
-            <source>Beobachterstandort …</source>
-            <translation>Observer Location …</translation>
-        </message>
-        <message>
-            <source>FFT-Mittelung</source>
-            <translation>FFT Averaging</translation>
-        </message>
-        <message>
-            <source>&amp;Sprache</source>
-            <translation>&amp;Language</translation>
+            <source>Einstellungen …</source>
+            <translation>Settings …</translation>
         </message>
         <message>
             <source>&amp;Modul</source>
@@ -1082,6 +1110,10 @@ Tune the beacon center to the 1500 Hz marker.</translation>
     <context>
         <name>kmdigi::FtModem</name>
         <message>
+            <source>FT4/8: Frequenz konnte nicht übernommen werden (%1).</source>
+            <translation>FT4/8: Could not apply the frequency (%1).</translation>
+        </message>
+        <message>
             <source>FT4/8: Rufzeichen und Locator prüfen.</source>
             <translation>FT4/8: Check the callsign and grid locator.</translation>
         </message>
@@ -1104,6 +1136,18 @@ Tune the beacon center to the 1500 Hz marker.</translation>
     </context>
     <context>
         <name>kmdigi::FtPage</name>
+        <message>
+            <source>Frequenz</source>
+            <translation>Frequency</translation>
+        </message>
+        <message>
+            <source>Nicht gewählt</source>
+            <translation>Not selected</translation>
+        </message>
+        <message>
+            <source>Frequenz am Funkgerät für den Logbucheintrag.</source>
+            <translation>Radio dial frequency for the logbook entry.</translation>
+        </message>
         <message>
             <source>Nur CQ</source>
             <translation>CQ only</translation>
@@ -1230,18 +1274,6 @@ Tune the beacon center to the 1500 Hz marker.</translation>
         <message>
             <source>%1° Breite, %2° Länge, %3 m Höhe</source>
             <translation>%1° latitude, %2° longitude, %3 m altitude</translation>
-        </message>
-        <message>
-            <source>Breite</source>
-            <translation>Latitude</translation>
-        </message>
-        <message>
-            <source>Länge</source>
-            <translation>Longitude</translation>
-        </message>
-        <message>
-            <source>Höhe</source>
-            <translation>Altitude</translation>
         </message>
         <message>
             <source>Aktuelle Position</source>

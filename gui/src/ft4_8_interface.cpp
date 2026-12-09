@@ -9,6 +9,7 @@
 
 #include <array>
 #include <filesystem>
+#include <utility>
 
 namespace kmdigi {
 namespace {
@@ -33,6 +34,10 @@ void FtModem::enable(ModemPorts ports)
 {
     session_ = ports.session;
     mode_ = ports.receiveMode == int(ft8::Mode::FT4) ? ft8::Mode::FT4 : ft8::Mode::FT8;
+    if (pendingStation_) {
+        station_ = std::move(*pendingStation_);
+        pendingStation_.reset();
+    }
     startReceiver();
     timer_.start();
     report(EventKind::ready);
@@ -45,6 +50,13 @@ void FtModem::startReceiver()
     config.callsign = station_.callsign.toStdString();
     config.locator = station_.locator.toStdString();
     config.tx_hz = station_.audioHz;
+    config.qrz_api_key = qrzApiKey_.toStdString();
+    config.dial_frequency_hz = station_.dial.txHz;
+    config.rx_dial_frequency_hz = station_.dial.rxHz;
+    if (!station_.dial.satellite.isEmpty()) {
+        config.prop_mode = "SAT";
+        config.sat_name = station_.dial.satellite.toStdString();
+    }
     config.adif_log_path.clear();
     const auto data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (!data.isEmpty() && QDir().mkpath(data)) {
@@ -52,21 +64,24 @@ void FtModem::startReceiver()
         config.adif_log_path = std::filesystem::path(path.toStdU16String());
     }
 
-    if (receiver_) {
-        audio_.setTimedAudio({});
-        receiver_->stop();
-    }
-    abortRequest_ = 0;
-    timing_.reset();
+    std::shared_ptr<ft8::Transceiver> receiver;
     try {
-        receiver_ = std::make_shared<ft8::Transceiver>(config);
+        receiver = std::make_shared<ft8::Transceiver>(config);
     } catch (const std::invalid_argument&) {
         if (config.callsign.empty() && config.locator.empty()) throw;
         config.callsign.clear();
         config.locator.clear();
-        receiver_ = std::make_shared<ft8::Transceiver>(config);
+        receiver = std::make_shared<ft8::Transceiver>(config);
         report(EventKind::notice, tr("FT4/8: Rufzeichen und Locator prüfen.").toUtf8());
     }
+    if (receiver_) {
+        audio_.setTimedAudio({});
+        receiver_->stop();
+    }
+    receiver_ = std::move(receiver);
+    abortRequest_ = transmitRequest_ = 0;
+    timing_.reset();
+    dialLocked_ = false;
     stationConfigured_ = !config.callsign.empty();
     audio_.setTimedAudio([receiver = std::weak_ptr(receiver_)](
                              kmaudio::AudioTime first, const std::int16_t* samples, std::size_t count) {
@@ -90,8 +105,16 @@ void FtModem::disable() noexcept
 
 void FtModem::setStation(FtStation station)
 {
+    const bool dialChanged = station.dial != station_.dial;
+    // Keep an active exchange on its original dial frequencies. Satellite metadata
+    // is part of libft8's logbook configuration, so a change opens a fresh receiver.
+    if (dialChanged && (playbackId_ || timing_ || dialLocked_ || abortRequest_ || transmitRequest_)) {
+        pendingStation_ = std::move(station);
+        return;
+    }
+    pendingStation_.reset();
     if (playbackId_ || timing_) return;
-    if (station_.callsign == station.callsign && station_.locator == station.locator) {
+    if (!dialChanged && station_.callsign == station.callsign && station_.locator == station.locator) {
         if (station_.audioHz != station.audioHz) {
             Command command(Type::SetTxFrequency);
             command.tx_hz = station.audioHz;
@@ -100,8 +123,19 @@ void FtModem::setStation(FtStation station)
         station_ = std::move(station);
         return;
     }
-    station_ = std::move(station);
-    startReceiver();
+    auto previous = std::exchange(station_, std::move(station));
+    try {
+        startReceiver();
+    } catch (...) {
+        station_ = std::move(previous);
+        throw;
+    }
+}
+
+void FtModem::setQrzApiKey(const QString& key)
+{
+    // libft8 takes the key at construction. Leave any active exchange running.
+    qrzApiKey_ = key;
 }
 
 void FtModem::setReceiveMode(int mode)
@@ -121,13 +155,13 @@ void FtModem::stopTransmit()
     cancelPlayback();
     Command abort(Type::Abort);
     // Ignore handed-off transmissions until libft8 has applied this abort.
-    abort.request_id = ++abortRequest_;
+    abort.request_id = abortRequest_ = ++commandSequence_;
     receiver_->command(std::move(abort));
 }
 
 bool FtModem::prepareTransmit()
 {
-    if (abortRequest_) return false;
+    if (abortRequest_ || pendingStation_) return false;
     if (!stationConfigured_) {
         report(EventKind::notice, tr("FT4/8: Rufzeichen und Locator prüfen.").toUtf8());
         return false;
@@ -145,8 +179,12 @@ void FtModem::command(Command command)
     const bool transmit = command.type == Type::CallCQ || command.type == Type::StartQso ||
         (command.type == Type::SetAuto && command.automatic != ft8::AutoMode::Off);
     if (transmit && !prepareTransmit()) return;
+    const auto request = transmit ? ++commandSequence_ : 0;
+    if (request) command.request_id = request;
     if (!receiver_->command(std::move(command))) {
         report(EventKind::notice, tr("FT4/8: Befehl konnte nicht übernommen werden.").toUtf8());
+    } else if (request) {
+        transmitRequest_ = request;
     }
 }
 
@@ -218,13 +256,30 @@ void FtModem::poll()
     }
 
     auto [events, timing] = receiver_->take_events_with_timing();
+    using Event = ft8::Event::Type;
     for (const auto& event : events) {
-        if (event.type == ft8::Event::Type::CommandApplied && event.request_id == abortRequest_)
-            abortRequest_ = 0;
+        if (event.type == Event::CommandApplied || event.type == Event::CommandRejected) {
+            if (event.request_id == abortRequest_) abortRequest_ = 0;
+            if (event.request_id == transmitRequest_) transmitRequest_ = 0;
+        }
+        if (event.type != Event::LogSaved && event.type != Event::LogError &&
+            event.type != Event::QrzUploaded && event.type != Event::QrzError) {
+            dialLocked_ = event.state != ft8::State::Receiving || event.automatic != ft8::AutoMode::Off;
+        }
     }
     if (!events.empty() || timing != timing_) {
         timing_ = timing;
         emit updated({std::move(events), timing});
+    }
+    if (pendingStation_ && !playbackId_ && !timing_ && !dialLocked_ && !abortRequest_ && !transmitRequest_) {
+        auto station = std::move(*pendingStation_);
+        pendingStation_.reset();
+        try {
+            setStation(std::move(station));
+        } catch (const std::exception& error) {
+            report(EventKind::notice, tr("FT4/8: Frequenz konnte nicht übernommen werden (%1).")
+                                         .arg(QString::fromUtf8(error.what())).toUtf8());
+        }
     }
 }
 

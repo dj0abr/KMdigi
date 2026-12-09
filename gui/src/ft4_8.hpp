@@ -22,10 +22,19 @@ namespace kmdigi {
 
 class AudioInterface;
 
+struct FtDial {
+    qint64 txHz = 0;
+    qint64 rxHz = 0;
+    QString satellite;
+
+    bool operator==(const FtDial&) const = default;
+};
+
 struct FtStation {
     QString callsign;
     QString locator;
     int audioHz = 1500;
+    FtDial dial;
 };
 
 struct FtUpdate {
@@ -45,6 +54,7 @@ public:
     void setReceiveMode(int mode) override;
     void stopTransmit() override;
     void setStation(FtStation station);
+    void setQrzApiKey(const QString& key);
     void command(ft8::Command command);
     void sendText(const QByteArray& text) override;
 
@@ -61,8 +71,11 @@ private:
 
     AudioInterface& audio_;
     FtStation station_;
+    QString qrzApiKey_;
     bool stationConfigured_ = false;
+    std::uint64_t commandSequence_ = 0;
     std::uint64_t abortRequest_ = 0;
+    std::uint64_t transmitRequest_ = 0;
     std::uint32_t session_ = 0;
     ft8::Mode mode_ = ft8::Mode::FT8;
     QTimer timer_;
@@ -70,6 +83,8 @@ private:
     std::optional<ft8::TxTiming> timing_;
     std::uint64_t playbackId_ = 0;
     bool started_ = false;
+    bool dialLocked_ = false;
+    std::optional<FtStation> pendingStation_;
 };
 
 class FtPage final : public ModePage {
@@ -90,6 +105,8 @@ signals:
 
 private:
     void saveStation();
+    QString dialSetting() const;
+    void updateDialChoices(qint64 selectedHz);
     void refreshControls();
     bool readyToTransmit() const;
     bool transmissionPending() const;
@@ -103,6 +120,7 @@ private:
 
     QWidget* waterfallHost_;
     QComboBox* mode_;
+    QComboBox* dial_;
     QCheckBox* onlyCq_;
     QLabel* utc_;
     QLabel* nextTx_;

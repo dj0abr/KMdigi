@@ -6,11 +6,13 @@
 #include <QDateTime>
 #include <QCursor>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
@@ -30,6 +32,33 @@ using Type = ft8::Command::Type;
 using Event = ft8::Event::Type;
 constexpr int maxDecodes = 400;
 const auto settingsGroup = QStringLiteral("ft4-8/");
+constexpr qint64 qo100TxHz = 2400040000;
+constexpr qint64 qo100RxHz = 10489540000;
+
+struct DialPreset {
+    const char* band;
+    qint64 ft4Hz;
+    qint64 ft8Hz;
+};
+
+// WSJT-X preferred dial frequencies. Zero means no preset for that mode.
+constexpr DialPreset dialPresets[]{
+    {"160 m", 0, 1840000},
+    {"80 m", 3575000, 3573000},
+    {"60 m", 5357000, 5357000},
+    {"40 m", 7047500, 7074000},
+    {"30 m", 10140000, 10136000},
+    {"20 m", 14080000, 14074000},
+    {"17 m", 18104000, 18100000},
+    {"15 m", 21140000, 21074000},
+    {"12 m", 24919000, 24915000},
+    {"10 m", 28180000, 28074000},
+    {"6 m", 50318000, 50313000},
+    {"4 m", 0, 70154000},
+    {"2 m", 144170000, 144174000},
+    {"1.25 m", 0, 222174000},
+    {"70 cm", 0, 432174000},
+};
 
 QString utcTime(ft8::Time time)
 {
@@ -47,7 +76,7 @@ ft8::Decode decodeAt(const QTableWidget& table, int row)
 } // namespace
 
 FtPage::FtPage(QWidget* parent)
-    : ModePage(parent), waterfallHost_(new QWidget), mode_(new QComboBox), onlyCq_(new QCheckBox),
+    : ModePage(parent), waterfallHost_(new QWidget), mode_(new QComboBox), dial_(new QComboBox), onlyCq_(new QCheckBox),
       utc_(new QLabel), nextTx_(new QLabel), slot_(new QProgressBar), decodes_(new QTableWidget),
       activity_(new QPlainTextEdit), callsign_(new QLineEdit), locator_(new QLineEdit),
       audioHz_(new QSpinBox),
@@ -61,23 +90,38 @@ FtPage::FtPage(QWidget* parent)
 
     auto* header = new QFrame;
     header->setObjectName(QStringLiteral("panel"));
-    auto* headerLayout = new QHBoxLayout(header);
+    auto* headerLayout = new QFormLayout(header);
+    headerLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    headerLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    headerLayout->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    auto* clockControls = new QWidget;
+    auto* clockLayout = new QHBoxLayout(clockControls);
+    clockLayout->setContentsMargins(0, 0, 0, 0);
     utc_->setFont(monospace);
     utc_->setObjectName(QStringLiteral("ftUtc"));
     slot_->setTextVisible(false);
     slot_->setFixedSize(114, 7);
-    headerLayout->addWidget(utc_);
-    headerLayout->addWidget(slot_);
-    headerLayout->addStretch(1);
-    headerLayout->addWidget(onlyCq_);
+    clockLayout->addWidget(utc_);
+    clockLayout->addWidget(slot_, 0, Qt::AlignVCenter);
+    auto* dialLabel = new QLabel;
+    dialLabel->setBuddy(dial_);
+    dial_->setObjectName(QStringLiteral("ftDialFrequency"));
+    clockLayout->addWidget(dialLabel);
+    clockLayout->addWidget(dial_);
+    auto* modeControls = new QWidget;
+    auto* modeLayout = new QHBoxLayout(modeControls);
+    modeLayout->setContentsMargins(0, 0, 0, 0);
+    modeLayout->addStretch();
+    modeLayout->addWidget(onlyCq_);
     auto* modeLabel = new QLabel;
     modeLabel->setBuddy(mode_);
-    headerLayout->addWidget(modeLabel);
+    modeLayout->addWidget(modeLabel);
     mode_->setObjectName(QStringLiteral("ftSubmode"));
     mode_->addItem(QStringLiteral("FT4"), int(ft8::Mode::FT4));
     mode_->addItem(QStringLiteral("FT8"), int(ft8::Mode::FT8));
     mode_->setCurrentIndex(1);
-    headerLayout->addWidget(mode_);
+    modeLayout->addWidget(mode_);
+    headerLayout->addRow(clockControls, modeControls);
     layout->addWidget(header);
 
     auto* reception = new QHBoxLayout;
@@ -188,10 +232,17 @@ FtPage::FtPage(QWidget* parent)
     connect(callsign_, &QLineEdit::textChanged, this, &FtPage::refreshControls);
     connect(locator_, &QLineEdit::textChanged, this, &FtPage::refreshControls);
     connect(audioHz_, &QSpinBox::editingFinished, this, changed);
+    connect(dial_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+        if (settings_) settings_->setValue(dialSetting(), dial_->currentData());
+        resetReceive();
+        saveStation();
+    });
     connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
         if (settings_) settings_->setValue(settingsGroup + QStringLiteral("mode"), mode_->currentData());
+        updateDialChoices(settings_ ? settings_->value(dialSetting()).toLongLong() : 0);
         resetReceive();
         emit receiveModeRequested(mode_->currentData().toInt());
+        saveStation();
     });
     onlyCq_->setObjectName(QStringLiteral("ftOnlyCq"));
     connect(onlyCq_, &QCheckBox::toggled, this, [this](bool on) {
@@ -235,6 +286,9 @@ FtPage::FtPage(QWidget* parent)
     retranslateOnLanguageChange(this, [=, this] {
         onlyCq_->setText(tr("Nur CQ"));
         modeLabel->setText(tr("Betriebsart"));
+        dialLabel->setText(tr("Frequenz"));
+        dial_->setToolTip(tr("Frequenz am Funkgerät für den Logbucheintrag."));
+        updateDialChoices(dial_->currentData().toLongLong());
         slot_->setAccessibleName(tr("UTC-Zeitschlitz"));
         decodes_->setHorizontalHeaderLabels({tr("UTC"), tr("dB"), tr("DT (s)"), tr("Hz"), tr("Nachricht")});
         decodes_->setToolTip(tr("Ein Klick auf eine anklickbare Station startet einen Anruf."));
@@ -265,17 +319,48 @@ void FtPage::bindSettings(QSettings& settings)
     locator_->setText(settings.value(settingsGroup + QStringLiteral("locator")).toString());
     audioHz_->setValue(settings.value(settingsGroup + QStringLiteral("audioHz"), 1500).toInt());
     const int saved = mode_->findData(settings.value(settingsGroup + QStringLiteral("mode"), 8));
+    const QSignalBlocker blockMode(mode_);
     mode_->setCurrentIndex(saved < 0 ? 1 : saved);
     onlyCq_->setChecked(settings.value(settingsGroup + QStringLiteral("onlyCq"), false).toBool());
     settings_ = &settings;
+    updateDialChoices(settings.value(dialSetting()).toLongLong());
     saveStation();
     emit receiveModeRequested(mode_->currentData().toInt());
 }
 
+QString FtPage::dialSetting() const
+{
+    return settingsGroup + (mode_->currentData().toInt() == int(ft8::Mode::FT4)
+        ? QStringLiteral("ft4DialHz") : QStringLiteral("ft8DialHz"));
+}
+
+void FtPage::updateDialChoices(qint64 selectedHz)
+{
+    const QSignalBlocker block(dial_);
+    const bool ft4 = mode_->currentData().toInt() == int(ft8::Mode::FT4);
+    auto locale = QLocale();
+    locale.setNumberOptions(QLocale::OmitGroupSeparator);
+    const auto add = [&](const QString& name, qint64 shownHz, qint64 txHz) {
+        const QString mhz = locale.toString(shownHz / 1e6, 'f', shownHz % 1000 == 0 ? 3 : 4);
+        dial_->addItem(QStringLiteral("%1 · %2 MHz").arg(name, mhz), txHz);
+    };
+    dial_->clear();
+    dial_->addItem(tr("Nicht gewählt"), qint64(0));
+    for (const auto& preset : dialPresets) {
+        const qint64 hz = ft4 ? preset.ft4Hz : preset.ft8Hz;
+        if (hz > 0) add(QString::fromLatin1(preset.band), hz, hz);
+    }
+    add(QStringLiteral("QO-100"), qo100RxHz, qo100TxHz);
+    dial_->setCurrentIndex(qMax(0, dial_->findData(selectedHz)));
+}
+
 void FtPage::saveStation()
 {
+    const qint64 dialHz = dial_->currentData().toLongLong();
+    const FtDial dial = dialHz == qo100TxHz
+        ? FtDial{dialHz, qo100RxHz, QStringLiteral("QO-100")} : FtDial{dialHz, 0, {}};
     const FtStation station{callsign_->text().trimmed().toUpper(), locator_->text().trimmed().toUpper(),
-                            audioHz_->value()};
+                            audioHz_->value(), dial};
     if (settings_) {
         settings_->setValue(settingsGroup + QStringLiteral("callsign"), station.callsign);
         settings_->setValue(settingsGroup + QStringLiteral("locator"), station.locator);
@@ -340,6 +425,7 @@ void FtPage::refreshControls()
     callsign_->setEnabled(!sending && !automatic);
     locator_->setEnabled(!sending && !automatic);
     audioHz_->setEnabled(!sending && !automatic);
+    dial_->setEnabled(!sending && !automatic);
     automatic_->setEnabled(ready);
     parity_->setEnabled(ready && !sending);
     cq_->setEnabled(ready && !sending);

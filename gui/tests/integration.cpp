@@ -86,6 +86,30 @@ using namespace kmdigi;
 
 namespace {
 
+QDialog* openSetupDialog(MainWindow& window)
+{
+    auto* setup = window.findChild<QAction*>(QStringLiteral("openSetup"));
+    if (!setup || !setup->isEnabled()) {
+        return nullptr;
+    }
+    setup->trigger();
+    auto* dialog = window.findChild<QDialog*>(QStringLiteral("setupDialog"));
+    return dialog && dialog->isVisible() && dialog->isModal() ? dialog : nullptr;
+}
+
+void selectSetupTab(QDialog& dialog, const QWidget& field)
+{
+    auto* tabs = dialog.findChild<QTabWidget*>(QStringLiteral("setupTabs"));
+    QVERIFY(tabs);
+    for (int index = 0; index < tabs->count(); ++index) {
+        if (tabs->widget(index)->isAncestorOf(&field)) {
+            tabs->setCurrentIndex(index);
+            return;
+        }
+    }
+    QFAIL("Setup field has no tab");
+}
+
 bool bindLoopback(QUdpSocket& socket)
 {
     for (int attempt = 0; attempt < 8; ++attempt) {
@@ -226,7 +250,9 @@ private slots:
     void satTrackerAutomaticDownloads();
     void aboutDialog();
     void ftWorkspace();
+    void ftFrequencySelection();
     void ftTransmitWithoutArming();
+    void setupDialog();
     void languageSelection();
     void mmBakeDatagrams();
     void preferences();
@@ -1096,8 +1122,22 @@ void Integration::workspace()
     QCOMPARE(kgstvMode().waterfallIdLabel(int(kmkgstv::Mode::fsk4)), QStringLiteral("KG-STV 4L-FSK"));
     QCOMPARE(kgstvMode().waterfallIdLabel(int(kmhsmodem::Mode::apsk8)), QStringLiteral("KG-STV 8APSK"));
     QCOMPARE(kgstvMode().waterfallIdLabel(int(kmhsmodem::Mode::qpsk4410)), QStringLiteral("KG-STV QPSK"));
-    auto* averaging = window.findChild<QAction*>(QStringLiteral("spectrumAveraging"));
-    QVERIFY(averaging && averaging->isCheckable() && averaging->isChecked());
+    const auto averaging = [&](bool expected, bool toggle = false) {
+        auto* dialog = openSetupDialog(window);
+        QVERIFY(dialog);
+        auto* check = dialog->findChild<QCheckBox*>(QStringLiteral("setupAveraging"));
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        QVERIFY(check && buttons && buttons->button(QDialogButtonBox::Ok));
+        QCOMPARE(check->isChecked(), expected);
+        if (toggle) {
+            selectSetupTab(*dialog, *check);
+            check->setChecked(!expected);
+            buttons->button(QDialogButtonBox::Ok)->click();
+        } else {
+            dialog->reject();
+        }
+    };
+    averaging(true);
     QTRY_VERIFY(pages->currentWidget()->findChild<QPlainTextEdit*>()->isVisible());
     selector->setCurrentIndex(selector->findData(QStringLiteral("sstv")));
     auto* sstvSend = window.findChild<QPushButton*>(QStringLiteral("sendButton"));
@@ -1140,11 +1180,9 @@ void Integration::workspace()
     QTRY_VERIFY(text->isVisible());
     QVERIFY(textSend->isVisible() && !textSend->isEnabled());
     QVERIFY(!waterfallId->isEnabled());
-    QVERIFY(!averaging->isChecked());
-    averaging->trigger();
-    QVERIFY(averaging->isChecked());
-    averaging->trigger();
-    QVERIFY(!averaging->isChecked());
+    averaging(false, true);
+    averaging(true, true);
+    averaging(false);
     if (!screenshots.isEmpty()) {
         QVERIFY(window.grab().save(screenshots + QStringLiteral("/wftext.png")));
     }
@@ -1578,8 +1616,7 @@ void Integration::satMapObserverSelection()
     auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
     auto* map = window.findChild<QWidget*>(QStringLiteral("satMapPage"));
     auto* tracker = window.findChild<QWidget*>(QStringLiteral("satTrackerPage"));
-    auto* observerSetup = window.findChild<QAction*>(QStringLiteral("satObserverSetup"));
-    QVERIFY(tabs && map && tracker && observerSetup);
+    QVERIFY(tabs && map && tracker);
     auto* canvas = map->findChild<QWidget*>(QStringLiteral("satMapCanvas"));
     auto* zoomIn = map->findChild<QPushButton*>(QStringLiteral("satMapZoomIn"));
     auto* reset = map->findChild<QPushButton*>(QStringLiteral("satMapReset"));
@@ -1667,26 +1704,16 @@ void Integration::satMapObserverSelection()
     QVERIFY(observerLabel->text().contains(locale.toString(latitude, 'f', 5)));
     QVERIFY(observerLabel->text().contains(locale.toString(longitude, 'f', 5)));
 
-    bool inspected = false;
-    QTimer respond;
-    respond.setSingleShot(true);
-    connect(&respond, &QTimer::timeout, &window, [&] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        QVERIFY(dialog);
-        const auto close = qScopeGuard([dialog] { dialog->reject(); });
-        QCOMPARE(dialog->objectName(), QStringLiteral("satObserverDialog"));
-        const auto* lat = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude"));
-        const auto* lon = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLongitude"));
-        const auto* height = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satAltitude"));
-        QVERIFY(lat && lon && height);
-        QVERIFY(std::abs(lat->value() - latitude) < 0.0001);
-        QVERIFY(std::abs(lon->value() - longitude) < 0.0001);
-        QCOMPARE(height->value(), 654.0);
-        inspected = true;
-    });
-    respond.start(0);
-    observerSetup->trigger();
-    QVERIFY(inspected);
+    auto* dialog = openSetupDialog(window);
+    QVERIFY(dialog);
+    const auto* lat = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude"));
+    const auto* lon = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLongitude"));
+    const auto* height = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satAltitude"));
+    QVERIFY(lat && lon && height);
+    QVERIFY(std::abs(lat->value() - latitude) < 0.0001);
+    QVERIFY(std::abs(lon->value() - longitude) < 0.0001);
+    QCOMPARE(height->value(), 654.0);
+    dialog->reject();
 }
 
 void Integration::satTrackerObserverSetup_data()
@@ -1743,10 +1770,9 @@ void Integration::satTrackerObserverSetup()
     auto* tracker = window.findChild<QWidget*>(QStringLiteral("satTrackerPage"));
     QVERIFY(tabs && tracker);
     tabs->setCurrentWidget(tracker);
-    auto* observerSetup = window.findChild<QAction*>(QStringLiteral("satObserverSetup"));
     auto* location = tracker->findChild<QLabel*>(QStringLiteral("satObserverLocation"));
     auto* elevation = tracker->findChild<QLabel*>(QStringLiteral("satElevation"));
-    QVERIFY(observerSetup && location && elevation);
+    QVERIFY(location && elevation);
     QVERIFY(!tracker->findChild<QCheckBox*>(QStringLiteral("satObserverEnabled")));
     QVERIFY(!tracker->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude")));
     QVERIFY(!tracker->findChild<QPushButton*>(QStringLiteral("satRefresh")));
@@ -1761,48 +1787,27 @@ void Integration::satTrackerObserverSetup()
     }
 
     const auto editLatitude = [&](const QString& value, QDialogButtonBox::StandardButton action) {
-        bool submitted = false;
-        QTimer respond;
-        respond.setSingleShot(true);
-        connect(&respond, &QTimer::timeout, &window, [&] {
-            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            if (!dialog) {
-                return;
-            }
-            const auto closeUnexpectedDialog = qScopeGuard([dialog] {
-                if (dialog->isVisible()) {
-                    dialog->reject();
-                }
-            });
-            if (dialog->objectName() != QStringLiteral("satObserverDialog")) {
-                return;
-            }
-            auto* latitude = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude"));
-            const auto* buttons = dialog->findChild<QDialogButtonBox*>();
-            auto* button = buttons ? buttons->button(action) : nullptr;
-            if (!latitude || !button) {
-                return;
-            }
-            latitude->setFocus();
-            latitude->selectAll();
-            QTest::keyClicks(latitude, value);
-            QTest::keyClick(latitude, Qt::Key_Tab);
-            button->click();
-            submitted = true;
-        });
-        respond.start(0);
-        observerSetup->trigger();
-        return submitted;
+        auto* dialog = openSetupDialog(window);
+        QVERIFY(dialog);
+        auto* latitude = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude"));
+        const auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        QVERIFY(latitude && buttons && buttons->button(action));
+        selectSetupTab(*dialog, *latitude);
+        latitude->setFocus();
+        latitude->selectAll();
+        QTest::keyClicks(latitude, value);
+        QTest::keyClick(latitude, Qt::Key_Tab);
+        buttons->button(action)->click();
     };
 
     const auto originalLocation = location->text();
-    QVERIFY(editLatitude(QStringLiteral("70"), QDialogButtonBox::Ok));
+    editLatitude(QStringLiteral("70"), QDialogButtonBox::Ok);
     QTRY_VERIFY(location->text() != originalLocation);
     QTRY_VERIFY(elevationDegrees() > 8 && elevationDegrees() < 14);
     QCOMPARE(configValues.value(QStringLiteral("satTracker/latitude")).toDouble(), 70.0);
 
     const auto appliedLocation = location->text();
-    QVERIFY(editLatitude(QStringLiteral("20"), QDialogButtonBox::Cancel));
+    editLatitude(QStringLiteral("20"), QDialogButtonBox::Cancel);
     QCOMPARE(location->text(), appliedLocation);
     QCOMPARE(configValues.value(QStringLiteral("satTracker/latitude")).toDouble(), 70.0);
 }
@@ -2266,19 +2271,27 @@ void Integration::ftWorkspace()
     auto* page = window.findChild<FtPage*>();
     QVERIFY(selector && page);
     auto* submode = page->findChild<QComboBox*>(QStringLiteral("ftSubmode"));
+    auto* dial = page->findChild<QComboBox*>(QStringLiteral("ftDialFrequency"));
     auto* table = page->findChild<QTableWidget*>(QStringLiteral("ftDecodes"));
     auto* onlyCq = page->findChild<QCheckBox*>(QStringLiteral("ftOnlyCq"));
     auto* cqButton = page->findChild<QPushButton*>(QStringLiteral("ftCallCq"));
     auto* abort = page->findChild<QPushButton*>(QStringLiteral("ftAbort"));
     auto* waterfallId = window.findChild<QCheckBox*>(QStringLiteral("waterfallId"));
     auto* waterfall = window.findChild<QWidget*>(QStringLiteral("audioWaterfall"));
-    QVERIFY(submode && table && onlyCq && cqButton && abort && waterfallId && waterfall);
+    QVERIFY(submode && dial && table && onlyCq && cqButton && abort && waterfallId && waterfall);
     QVERIFY(!page->findChild<QCheckBox*>(QStringLiteral("ftArmTx")));
     const int ftIndex = selector->findData(QStringLiteral("ft4-8"));
     QVERIFY(ftIndex >= 0);
     QCOMPARE(selector->itemText(ftIndex), QStringLiteral("FT4/8"));
     selector->setCurrentIndex(ftIndex);
     QTRY_VERIFY(page->isVisible());
+    const auto normalSize = window.size();
+    window.resize(window.minimumWidth(), normalSize.height());
+    QCoreApplication::processEvents();
+    for (auto* control : {dial, submode}) {
+        QVERIFY(window.rect().contains(QRect(control->mapTo(&window, QPoint()), control->size())));
+    }
+    window.resize(normalSize);
     QCOMPARE(waterfall->parentWidget()->parentWidget(), page->waterfallHost());
     QCOMPARE(submode->currentText(), QStringLiteral("FT8"));
     QVERIFY(!cqButton->isEnabled());
@@ -2384,6 +2397,59 @@ void Integration::ftWorkspace()
     QCOMPARE(waterfall->parentWidget()->parentWidget(), digital);
 }
 
+void Integration::ftFrequencySelection()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings settings(directory.filePath(QStringLiteral("ft.ini")), QSettings::IniFormat);
+    qRegisterMetaType<FtStation>();
+    FtPage page(nullptr);
+    page.bindSettings(settings);
+    auto* mode = page.findChild<QComboBox*>(QStringLiteral("ftSubmode"));
+    auto* dial = page.findChild<QComboBox*>(QStringLiteral("ftDialFrequency"));
+    QVERIFY(mode && dial);
+    QCOMPARE(dial->currentData().toLongLong(), qint64(0));
+    QCOMPARE(dial->itemData(1).toLongLong(), qint64(1840000));
+    QCOMPARE(dial->itemData(dial->count() - 2).toLongLong(), qint64(432174000));
+
+    QSignalSpy station(&page, &FtPage::stationChanged);
+    const auto select = [dial](qint64 hz) {
+        const auto index = dial->findData(hz);
+        QVERIFY(index >= 0);
+        dial->setCurrentIndex(index);
+    };
+    select(14074000);
+    QVERIFY(station.size() == 1);
+    QCOMPARE(station.takeFirst().at(0).value<FtStation>().dial.txHz, qint64(14074000));
+    mode->setCurrentIndex(mode->findData(int(ft8::Mode::FT4)));
+    QCOMPARE(dial->currentData().toLongLong(), qint64(0));
+    QVERIFY(dial->findData(qint64(1840000)) < 0 && dial->findData(qint64(432174000)) < 0);
+    select(7047500);
+    QCOMPARE(station.last().at(0).value<FtStation>().dial.txHz, qint64(7047500));
+    select(2400040000);
+    const auto satellite = station.last().at(0).value<FtStation>().dial;
+    QCOMPARE(satellite.txHz, qint64(2400040000));
+    QCOMPARE(satellite.rxHz, qint64(10489540000));
+    QCOMPARE(satellite.satellite, QStringLiteral("QO-100"));
+    mode->setCurrentIndex(mode->findData(int(ft8::Mode::FT8)));
+    QCOMPARE(dial->currentData().toLongLong(), qint64(14074000));
+    const auto terrestrial = station.last().at(0).value<FtStation>().dial;
+    QCOMPARE(terrestrial.rxHz, qint64(0));
+    QVERIFY(terrestrial.satellite.isEmpty());
+    mode->setCurrentIndex(mode->findData(int(ft8::Mode::FT4)));
+    QCOMPARE(dial->currentData().toLongLong(), qint64(2400040000));
+    page.setRadioState(true, true);
+    QVERIFY(!dial->isEnabled());
+
+    settings.sync();
+    QSettings reopenedSettings(settings.fileName(), QSettings::IniFormat);
+    FtPage reopened(nullptr);
+    reopened.bindSettings(reopenedSettings);
+    auto* reopenedDial = reopened.findChild<QComboBox*>(QStringLiteral("ftDialFrequency"));
+    QVERIFY(reopenedDial);
+    QCOMPARE(reopenedDial->currentData().toLongLong(), qint64(2400040000));
+}
+
 void Integration::ftTransmitWithoutArming()
 {
     AudioInterface audio(nullptr);
@@ -2411,6 +2477,59 @@ void Integration::ftTransmitWithoutArming()
     modem.disable();
 }
 
+void Integration::setupDialog()
+{
+    QTemporaryDir config;
+    QVERIFY(config.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    disableAudioForLayoutTest();
+
+    MainWindow window;
+    window.show();
+    const auto* menu = window.findChild<QMenu*>(QStringLiteral("setupMenu"));
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().size(), 1);
+    QCOMPARE(menu->actions().constFirst()->objectName(), QStringLiteral("openSetup"));
+
+    auto* dialog = openSetupDialog(window);
+    QVERIFY(dialog);
+    auto* key = dialog->findChild<QLineEdit*>(QStringLiteral("setupQrzApiKey"));
+    const auto* buttons = dialog->findChild<QDialogButtonBox*>();
+    QVERIFY(key && buttons);
+    auto* ok = buttons->button(QDialogButtonBox::Ok);
+    auto* cancel = buttons->button(QDialogButtonBox::Cancel);
+    QVERIFY(ok && cancel);
+    selectSetupTab(*dialog, *key);
+    QCOMPARE(key->echoMode(), QLineEdit::Password);
+    QVERIFY(key->isVisible());
+    QVERIFY(key->text().isEmpty());
+
+    const auto fixtureKey = QStringLiteral("fixture-qrz-key");
+    key->setText(fixtureKey);
+    QVERIFY(key->displayText() != fixtureKey);
+    QVERIFY(QSettings{}.value(settings::qrzApiKey).toString().isEmpty());
+    ok->click();
+    QVERIFY(!dialog->isVisible());
+    QCOMPARE(QSettings{}.value(settings::qrzApiKey).toString(), fixtureKey);
+
+    QCOMPARE(openSetupDialog(window), dialog);
+    QCOMPARE(key->text(), fixtureKey);
+    key->setText(QStringLiteral("cancelled-key"));
+    cancel->click();
+    QVERIFY(!dialog->isVisible());
+    QCOMPARE(QSettings{}.value(settings::qrzApiKey).toString(), fixtureKey);
+
+    QCOMPARE(openSetupDialog(window), dialog);
+    QCOMPARE(key->text(), fixtureKey);
+    key->clear();
+    ok->click();
+    QVERIFY(!QSettings{}.contains(settings::qrzApiKey));
+    QCOMPARE(openSetupDialog(window), dialog);
+    QVERIFY(key->text().isEmpty());
+    cancel->click();
+}
+
 void Integration::languageSelection()
 {
     QTemporaryDir config;
@@ -2435,23 +2554,14 @@ void Integration::languageSelection()
     {
         MainWindow window;
         window.show();
-        auto* menu = window.findChild<QMenu*>(QStringLiteral("languageMenu"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
         auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
         auto* status = window.findChild<QLabel*>(QStringLiteral("radioStatus"));
-        auto* setup = window.findChild<QAction*>(QStringLiteral("audioSetup"));
         auto* sstvSend = window.findChild<QPushButton*>(QStringLiteral("sendButton"));
         auto* waterfallText = window.findChild<QLineEdit*>(QStringLiteral("waterfallText"));
         auto* kgstvCallsign = window.findChild<QLineEdit*>(QStringLiteral("kgstvCallsign"));
         auto* beaconText = window.findChild<QPlainTextEdit*>(QStringLiteral("pskBakeText"));
-        QVERIFY(menu && selector && pages && status && setup && sstvSend && waterfallText && kgstvCallsign && beaconText);
-
-        const auto actions = menu->actions();
-        QCOMPARE(actions.size(), 2);
-        QCOMPARE(actions[0]->text(), QStringLiteral("Deutsch"));
-        QCOMPARE(actions[1]->text(), QStringLiteral("English"));
-        QVERIFY(actions[0]->isChecked());
-        QCOMPARE(menu->title(), QStringLiteral("&Sprache"));
+        QVERIFY(selector && pages && status && sstvSend && waterfallText && kgstvCallsign && beaconText);
         const auto initialStatus = live ? QStringLiteral("RTTY bereit")
                                         : QStringLiteral("Mindestens ein Audio-Ein- oder -Ausgang");
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(initialStatus), 7000);
@@ -2475,14 +2585,6 @@ void Integration::languageSelection()
         waterfallText->setText(QStringLiteral("CQ TEST"));
         kgstvCallsign->setText(QStringLiteral("DL0TEST"));
 
-        setup->trigger();
-        auto* dialog = window.findChild<QDialog*>();
-        QVERIFY(dialog && dialog->isVisible());
-        QCOMPARE(dialog->windowTitle(), QStringLiteral("Audio-Einstellungen"));
-        const auto devices = dialog->findChildren<QComboBox*>();
-        QCOMPARE(devices.size(), 2);
-        QCOMPARE(devices[0]->itemText(0), QStringLiteral("Systemstandard"));
-        devices[0]->setCurrentIndex(0);
         OverlayEditor overlay(picture, {}, &window);
         overlay.show();
         auto* ownCall = overlay.findChild<QLineEdit*>(QStringLiteral("overlayOwnCall"));
@@ -2492,13 +2594,37 @@ void Integration::languageSelection()
         QSignalSpy modeChanges(&window, &MainWindow::modeRequested);
         QSignalSpy audioStarts(&window, &MainWindow::audioStartRequested);
 
-        actions[1]->trigger();
-        QTRY_COMPARE(menu->title(), QStringLiteral("&Language"));
-        QVERIFY(actions[1]->isChecked());
+        const auto changeLanguage = [&](const QString& from, const QString& to, bool apply) {
+            auto* dialog = openSetupDialog(window);
+            QVERIFY(dialog);
+            auto* languages = dialog->findChild<QComboBox*>(QStringLiteral("setupLanguage"));
+            const auto* devices = dialog->findChild<QComboBox*>(QStringLiteral("setupCapture"));
+            const auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            QVERIFY(languages && devices && buttons);
+            const auto audioDefault = from == QStringLiteral("en") ? QStringLiteral("System default")
+                                                                   : QStringLiteral("Systemstandard");
+            QCOMPARE(devices->itemText(0), audioDefault);
+            const auto german = languages->findData(QStringLiteral("de"));
+            const auto english = languages->findData(QStringLiteral("en"));
+            QVERIFY(german >= 0 && english >= 0);
+            QCOMPARE(languages->count(), 2);
+            QCOMPARE(languages->itemText(german), QStringLiteral("Deutsch"));
+            QCOMPARE(languages->itemText(english), QStringLiteral("English"));
+            QCOMPARE(languages->currentData().toString(), from);
+            selectSetupTab(*dialog, *languages);
+            languages->setCurrentIndex(to == QStringLiteral("en") ? english : german);
+            QCOMPARE(QSettings{}.value(settings::language, QStringLiteral("de")).toString(), from);
+            auto* button = buttons->button(apply ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel);
+            QVERIFY(button);
+            button->click();
+        };
+        changeLanguage(QStringLiteral("de"), QStringLiteral("en"), false);
+        QCOMPARE(sstvSend->text(), QStringLiteral("Senden"));
+        changeLanguage(QStringLiteral("de"), QStringLiteral("en"), true);
+        QTRY_COMPARE(sstvSend->text(), QStringLiteral("Transmit"));
         QCOMPARE(selector->itemText(waterfall), QStringLiteral("Waterfall Text"));
         QCOMPARE(selector->currentIndex(), sstv);
         QCOMPARE(pages->currentWidget(), sstvPage);
-        QCOMPARE(sstvSend->text(), QStringLiteral("Transmit"));
         QCOMPARE(txImage->sourceFile(), imagePath);
         QVERIFY(txImage->ready());
         QCOMPARE(waterfallText->text(), QStringLiteral("CQ TEST"));
@@ -2508,22 +2634,18 @@ void Integration::languageSelection()
         QVERIFY(status->text().contains(live ? QStringLiteral("SSTV ready")
                                              : QStringLiteral("Enable at least one audio direction")));
         QCOMPARE(sstvSend->isEnabled(), live);
-        QCOMPARE(dialog->windowTitle(), QStringLiteral("Audio Settings"));
         QCOMPARE(overlay.windowTitle(), QStringLiteral("Text overlay for the transmit image"));
         QCOMPARE(overlayApply->text(), QStringLiteral("Apply"));
         QCOMPARE(ownCall->text(), QStringLiteral("DL0TEST"));
-        QCOMPARE(devices[0]->currentText(), QStringLiteral("System default"));
         QVERIFY(modeChanges.isEmpty());
         QVERIFY(audioStarts.isEmpty());
         QCOMPARE(QSettings{}.value(settings::language).toString(), QStringLiteral("en"));
 
         QDialogButtonBox standardButtons(QDialogButtonBox::Cancel);
-        actions[0]->trigger();
-        QTRY_COMPARE(menu->title(), QStringLiteral("&Sprache"));
-        QCOMPARE(sstvSend->text(), QStringLiteral("Senden"));
+        changeLanguage(QStringLiteral("en"), QStringLiteral("de"), true);
+        QTRY_COMPARE(sstvSend->text(), QStringLiteral("Senden"));
         QCOMPARE(sstvSend->isEnabled(), live);
         QCOMPARE(txImage->sourceFile(), imagePath);
-        QCOMPARE(dialog->windowTitle(), QStringLiteral("Audio-Einstellungen"));
         QCOMPARE(overlay.windowTitle(), QStringLiteral("Textoverlay für das Sendebild"));
         QCOMPARE(overlayApply->text(), QStringLiteral("Übernehmen"));
         QCOMPARE(ownCall->text(), QStringLiteral("DL0TEST"));
@@ -2533,16 +2655,18 @@ void Integration::languageSelection()
         QCOMPARE(QSettings{}.value(settings::language).toString(), QStringLiteral("de"));
 
         overlay.reject();
-        dialog->reject();
-        actions[1]->trigger();
-        QTRY_COMPARE(menu->title(), QStringLiteral("&Language"));
+        changeLanguage(QStringLiteral("de"), QStringLiteral("en"), true);
+        QTRY_COMPARE(sstvSend->text(), QStringLiteral("Transmit"));
     }
 
     MainWindow window;
-    auto* menu = window.findChild<QMenu*>(QStringLiteral("languageMenu"));
-    QVERIFY(menu);
-    QCOMPARE(menu->title(), QStringLiteral("&Language"));
-    QVERIFY(menu->actions()[1]->isChecked());
+    window.show();
+    auto* dialog = openSetupDialog(window);
+    QVERIFY(dialog);
+    const auto* languages = dialog->findChild<QComboBox*>(QStringLiteral("setupLanguage"));
+    QVERIFY(languages);
+    QCOMPARE(languages->currentData().toString(), QStringLiteral("en"));
+    dialog->reject();
 }
 
 void Integration::mmBakeDatagrams()
@@ -3275,22 +3399,30 @@ void Integration::savedHsmodemAudioStartup()
     MainWindow window;
     window.show();
     auto* status = window.findChild<QLabel*>(QStringLiteral("radioStatus"));
-    auto* setup = window.findChild<QAction*>(QStringLiteral("audioSetup"));
-    QVERIFY(status && setup);
+    QVERIFY(status);
     QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("libKMaudio")), 7000);
     QVERIFY(status->text().contains(live ? QString::number(kmaudio::wire::defaultPlaybackPort)
                                          : QStringLiteral("Mindestens ein Audio-Ein- oder -Ausgang muss aktiviert sein")));
-    QVERIFY(setup->isEnabled());
+
+    auto* dialog = openSetupDialog(window);
+    QVERIFY(dialog);
+    const auto* captureChoice = dialog->findChild<QComboBox*>(QStringLiteral("setupCapture"));
+    const auto* playbackChoice = dialog->findChild<QComboBox*>(QStringLiteral("setupPlayback"));
+    const auto* refresh = dialog->findChild<QPushButton*>(QStringLiteral("setupRefresh"));
+    const auto* buttons = dialog->findChild<QDialogButtonBox*>();
+    QVERIFY(captureChoice && captureChoice->isEnabled());
+    QVERIFY(playbackChoice && playbackChoice->isEnabled());
+    QVERIFY(refresh && refresh->isEnabled());
+    QVERIFY(buttons);
+    selectSetupTab(*dialog, *captureChoice);
 
     if (live) {
         blockedPlayback.close();
-        setup->trigger();
-        auto* dialog = window.findChild<QDialog*>();
-        QVERIFY(dialog && dialog->isVisible());
-        auto* buttons = dialog->findChild<QDialogButtonBox*>();
-        QVERIFY(buttons);
+        QVERIFY(buttons->button(QDialogButtonBox::Ok));
         buttons->button(QDialogButtonBox::Ok)->click();
         QTRY_COMPARE_WITH_TIMEOUT(status->text(), QStringLiteral("KG-STV bereit"), 7000);
+    } else {
+        dialog->reject();
     }
 }
 

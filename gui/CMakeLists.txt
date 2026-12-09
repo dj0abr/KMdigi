@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KMdigi VERSION 0.4.0 LANGUAGES CXX)
+project(KMdigi VERSION 0.4.1 LANGUAGES CXX)
 
 include(CTest)
 include(GNUInstallDirs)
@@ -47,7 +47,7 @@ add_subdirectory("../sattracker" "${CMAKE_CURRENT_BINARY_DIR}/sattracker")
 
 add_library(kmdigi_ui STATIC
     src/language.cpp ${translation_resources}
-    src/window.cpp src/settings.cpp src/radio.cpp src/waterfall.cpp src/constellation_plot.cpp
+    src/window.cpp src/settings.cpp src/setup_dialog.cpp src/radio.cpp src/waterfall.cpp src/constellation_plot.cpp
     src/audio_interface.cpp src/udp_rxtx.cpp src/ft4_8.cpp src/ft4_8_interface.cpp
     src/modes.cpp src/udp_modem.cpp src/image_view.cpp src/overlay_editor.cpp
     src/rtty.cpp src/rtty_interface.cpp src/sstv.cpp src/sstv_interface.cpp

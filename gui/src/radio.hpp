@@ -29,6 +29,7 @@ public slots:
     void setSpectrumAveraging(const QString& id, bool averaging);
     void setReceiveMode(const QString& id, int mode);
     void setFtStation(const kmdigi::FtStation& station);
+    void setQrzApiKey(const QString& key);
     void startAudio(const QString& captureKey, const QString& playbackKey);
     void listDevices();
     void applyDevices(const QString& captureKey, const QString& playbackKey);
@@ -81,6 +82,7 @@ private:
     const ModeSpec* selection_ = nullptr;
     QHash<QString, int> receiveModes_;
     FtStation ftStation_;
+    QString qrzApiKey_;
     QString captureKey_ = defaultDeviceKey;
     QString playbackKey_ = defaultDeviceKey;
     std::uint32_t nextSession_ = 0;

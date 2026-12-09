@@ -57,11 +57,11 @@ Falls KMdigi beim Doppelklick nicht startet, öffne ein Terminal im Ordner der A
 
 **minimal erforderliche Grundeinstellung:**
 
-Wähle unter **Setup → Audio-Einstellungen** die Audio-Geräte (meist werden das USB Geräte sein) und oben unter **Modul** die Betriebsart. KMdigi speichert die Auswahl.
+Wähle unter **Setup → Einstellungen … → Audio** die Audio-Geräte (meist werden das USB Geräte sein) und oben unter **Modul** die Betriebsart. KMdigi speichert die Auswahl.
 
 ## Sat-Tracker
 
-Gib unter **Setup → Beobachterstandort …** Breitengrad, Längengrad und Höhe ein. Der **Sat-Tracker** rechnet mit dem gespeicherten Standort. Wähle einen Satelliten und die Mindestelevation für die Überflugprognose. Der Tracker zeigt Azimut, Elevation, Entfernung, radiale Geschwindigkeit und die Zeiten des laufenden und nächsten Überflugs. Die Berechnung läuft beim Tabwechsel weiter. Die Bahndaten von CelesTrak und AMSAT werden automatisch aktualisiert. Pro Satellit zählt die jüngste gültige Bahnepoche.
+Gib unter **Setup → Einstellungen … → Beobachterstandort** Breitengrad, Längengrad und Höhe ein. Der **Sat-Tracker** rechnet mit dem gespeicherten Standort. Wähle einen Satelliten und die Mindestelevation für die Überflugprognose. Der Tracker zeigt Azimut, Elevation, Entfernung, radiale Geschwindigkeit und die Zeiten des laufenden und nächsten Überflugs. Die Berechnung läuft beim Tabwechsel weiter. Die Bahndaten von CelesTrak und AMSAT werden automatisch aktualisiert. Pro Satellit zählt die jüngste gültige Bahnepoche.
 
 Mit **Auswahl** suchst du nach Name, Alias oder NORAD-Nummer und schränkst die Treffer nach Funknutzung, Betriebsart und den Bändern für Uplink, Downlink oder Bake ein. Der Sat-Tracker zeigt den gewählten Satelliten fett an und übernimmt ihn für die Berechnung und die Weltkarte. Die **Transponder-Infos** unter den Überflügen zeigen seine veröffentlichten Frequenzen und Betriebsarten.
 

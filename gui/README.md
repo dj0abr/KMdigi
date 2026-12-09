@@ -1,8 +1,8 @@
 # KMdigi
 
-KMdigi ist die gemeinsame Qt-Oberfläche für die Amateurfunkmodule KMrtty, KMsstv, KMkgstv, KMhsmodem, KMwaterfalltext, KMpskbake, KMmmbake und libft8. Die Betriebsart lässt sich bei offenem Audiogerät wechseln. KMdigi startet das Audio mit den gespeicherten Geräten automatisch. Über **Setup → Audio-Einstellungen** lassen sich Eingang und Ausgang wechseln oder nach einem Audiostartfehler erneut öffnen. RTTY erzeugt erst nach **Senden beginnen** Sendetöne und verarbeitet dann die Eingaben im Sendefeld. Bei SSTV ein Bild öffnen oder ablegen, das Format wählen und **Senden** drücken. Qt lädt die Vorschau und passt sie proportional an die verfügbare Fläche an. Die Vorschau ist auch verfügbar, wenn sich kein Audiogerät öffnen lässt. Beim Senden lädt libKMsstv die ausgewählte Datei und bereitet sie für die Übertragung vor. Das Ende eines SSTV-Empfangs zeigt das GUI anhand der Endemeldung des Modems an.
+KMdigi ist die gemeinsame Qt-Oberfläche für die Amateurfunkmodule KMrtty, KMsstv, KMkgstv, KMhsmodem, KMwaterfalltext, KMpskbake, KMmmbake und libft8. Die Betriebsart lässt sich bei offenem Audiogerät wechseln. KMdigi startet das Audio mit den gespeicherten Geräten automatisch. Über **Setup → Einstellungen … → Audio** lassen sich Eingang und Ausgang wechseln oder nach einem Audiostartfehler erneut öffnen. RTTY erzeugt erst nach **Senden beginnen** Sendetöne und verarbeitet dann die Eingaben im Sendefeld. Bei SSTV ein Bild öffnen oder ablegen, das Format wählen und **Senden** drücken. Qt lädt die Vorschau und passt sie proportional an die verfügbare Fläche an. Die Vorschau ist auch verfügbar, wenn sich kein Audiogerät öffnen lässt. Beim Senden lädt libKMsstv die ausgewählte Datei und bereitet sie für die Übertragung vor. Das Ende eines SSTV-Empfangs zeigt das GUI anhand der Endemeldung des Modems an.
 
-Unter **Setup → Sprache** lässt sich zwischen **Deutsch** und **English** wählen. Die Oberfläche wechselt sofort die Sprache. KMdigi speichert die Auswahl für weitere Starts.
+Unter **Setup → Einstellungen … → Oberfläche** lässt sich zwischen **Deutsch** und **English** wählen. Mit **OK** übernimmt und speichert KMdigi die Sprache.
 
 Der Regler **RX-Pegel** steht im Tab **Digitale Betriebsarten** rechts neben dem **Sendepegel**. Er liest und ändert bei laufender Aufnahme den Systempegel des Aufnahmegeräts. Das wirkt auch auf andere Anwendungen, die dasselbe Aufnahmegerät verwenden. Unter Linux verwendet KMdigi dafür PulseAudio oder die PulseAudio-Schnittstelle von PipeWire, unter Windows den WASAPI-Systemmixer. Der Regler **Sendepegel** zeigt 0 bis 100 % des Wiedergabepegels der gewählten Betriebsart.
 Bei 100 % verwendet KMdigi 250 % für 8APSK und QPSK, 140 % für MSK und 4L-FSK
@@ -16,7 +16,7 @@ Der Textpegel skaliert das erzeugte Signal, der Sendepegel oben die
 Audioausgabe. Bei gestartetem Audio mit aktivierter Wiedergabe beginnt
 **Senden** die Übertragung. Sie endet automatisch oder per **Senden stoppen**.
 Der Empfangswasserfall zeigt die Schrift von links nach rechts und verwendet ein
-64-ms-FFT-Fenster mit 20 ms zwischen den angezeigten Zeilen. Unter **Setup → FFT-Mittelung**
+64-ms-FFT-Fenster mit 20 ms zwischen den angezeigten Zeilen. Unter **Setup → Einstellungen … → Oberfläche**
 lässt sich die Kombination zweier FFTs pro Betriebsart ein- oder ausschalten.
 Bei Wasserfalltext ist sie standardmäßig aus.
 
@@ -51,7 +51,7 @@ Alle Einstellungen verwenden dieselbe Qt-`QSettings`-Ablage für `lwkit/KMdigi`.
 
 ## Sat-Tracker
 
-Unter **Setup → Beobachterstandort …** gibst du die Koordinaten ein. KMdigi speichert Standort, Satellit und Mindestelevation in den Einstellungen. Für den angezeigten Beobachterstandort zeigt er die aktuelle Position relativ zur Station sowie Beginn, höchste Elevation und Ende der Überflüge an. Bei einem geostationären Satelliten oberhalb der Mindestelevation erscheint der Hinweis auf durchgehende Sichtbarkeit. Der Worker läuft ab Programmstart bis zum Schließen und berechnet die Position auch bei geöffnetem Digital-Tab.
+Unter **Setup → Einstellungen … → Beobachterstandort** gibst du die Koordinaten ein. KMdigi speichert Standort, Satellit und Mindestelevation in den Einstellungen. Für den angezeigten Beobachterstandort zeigt er die aktuelle Position relativ zur Station sowie Beginn, höchste Elevation und Ende der Überflüge an. Bei einem geostationären Satelliten oberhalb der Mindestelevation erscheint der Hinweis auf durchgehende Sichtbarkeit. Der Worker läuft ab Programmstart bis zum Schließen und berechnet die Position auch bei geöffnetem Digital-Tab.
 
 Der Tracker prüft beim Programmstart und während der Laufzeit automatisch, welche Bahndaten nachgeladen werden müssen. Er ruft den Amateurfunk-Datensatz von CelesTrak höchstens alle sechs Stunden ab und das tägliche AMSAT-Bulletin höchstens alle 24 Stunden. Für jede NORAD-ID verwendet er die gültigen Bahnelemente mit der jüngsten Epoche und zeigt ihre Quelle im Tab an. Die getrennten Caches liefern bei einem Abruffehler weiterhin die zuletzt verwendbaren Daten. [CelesTrak-GP-Daten](https://celestrak.org/NORAD/documentation/gp-data-formats.php) · [AMSAT-Bulletin](https://newark192.amsat.org/gpdata/current/)
 
@@ -71,7 +71,7 @@ Die mitgelieferten Katalog- und Funkprofildaten stammen aus SatOrbit. Die JSON-D
 
 Der Tab **Weltkarte** zeigt den im Sat-Tracker ausgewählten Satelliten und den eingestellten Beobachterstandort. KMdigi merkt sich die Auswahl zwischen **Vektorkarte** und **Satellitenbild** für den nächsten Start. Die Bodenspur umfasst je eine halbe Umlaufbahn vor und nach der aktuellen Position. Die zurückgelegte Strecke ist gestrichelt. Die Ausleuchtzone entspricht dem geometrischen Horizont bei 0° Elevation.
 
-Zoome bis auf die gewünschte Region hinein und doppelklicke auf einen Kartenpunkt, um ihn als Beobachterstandort zu speichern. KMdigi übernimmt Breiten- und Längengrad direkt für die Sat-Berechnung. Unter **Setup → Beobachterstandort …** kannst du weiterhin alle Koordinaten und die Höhe bearbeiten.
+Zoome bis auf die gewünschte Region hinein und doppelklicke auf einen Kartenpunkt, um ihn als Beobachterstandort zu speichern. KMdigi übernimmt Breiten- und Längengrad direkt für die Sat-Berechnung. Unter **Setup → Einstellungen … → Beobachterstandort** kannst du weiterhin alle Koordinaten und die Höhe bearbeiten.
 
 Die Offline-Kartendaten stammen aus SatOrbit. Die Vektorkarte verwendet Natural Earth aus World Atlas 2.0.2. Das Satellitenbild zeigt das Blue-Marble-Komposit vom August 2004. Bildnachweis NASA Earth Observatory und Reto Stöckli (NASA Goddard Space Flight Center). [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) · [NASA Blue Marble](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/)
 
@@ -183,8 +183,17 @@ rufen. **Abbrechen** stoppt die Wiedergabe und schaltet den Auto-Modus aus.
 Die PTT wird wie bei den anderen Betriebsarten am Funkgerät oder
 extern bedient. Für FT4/FT8 muss die Rechneruhr mit UTC synchronisiert sein.
 
-**TX-Audio (Hz)** ist die Tonfrequenz im Audiopassband. Abgeschlossene
-QSOs werden im ADIF-Logbuch im KMdigi-Benutzerdatenordner gespeichert.
+**Frequenz** neben der UTC-Anzeige wählt die Dial-Frequenz für das ADIF-Logbuch.
+KMdigi merkt sich die Auswahl getrennt für FT4 und FT8. Die Liste verwendet die
+bevorzugten Standardwerte aus WSJT-X von 160 m bis 70 cm, soweit für die jeweilige
+Betriebsart vorhanden. QO-100 trägt 2400,040 MHz Uplink und 10489,540 MHz Downlink
+mit `PROP_MODE=SAT` und `SAT_NAME=QO-100` ein. Die Frequenzwahl dient dem Logbuch.
+**TX-Audio (Hz)** ist die Tonfrequenz im Audiopassband. Abgeschlossene QSOs landen
+in `ft4-8.adi` im KMdigi-Benutzerdatenordner. FT8 erscheint als `MODE=FT8`, FT4
+im ADIF-Format als `MODE=MFSK` mit `SUBMODE=FT4`.
+[WSJT-X-Frequenzliste](https://github.com/WSJTX/wsjtx/blob/master/models/FrequencyList.cpp) · [QO-100-Bandplan](https://amsat-dl.org/p4-a-nb-transponder-bandplan-und-betriebsrichtlinien/)
+
+Unter **Setup → Einstellungen … → Logbuch** kannst du den QRZ.com-API-Schlüssel hinterlegen. KMdigi speichert ihn in den lokalen Programmeinstellungen und übernimmt ihn beim nächsten Start des FT4/FT8-Modems. Das Feld zu leeren und mit **OK** zu bestätigen entfernt den gespeicherten Schlüssel. Mit Schlüssel und gewählter Frequenz kann libft8 den ADIF-Eintrag an QRZ.com übertragen.
 
 ## Weitere Module
 

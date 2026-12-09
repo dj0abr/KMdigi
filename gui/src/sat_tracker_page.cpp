@@ -7,9 +7,7 @@
 
 #include <QDateTime>
 #include <QDialog>
-#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -335,41 +333,29 @@ SatTrackerPage::SatTrackerPage(QSettings& settings, QWidget* parent)
 
 SatTrackerPage::~SatTrackerPage() = default;
 
-void SatTrackerPage::editObserver()
+SatTrackerPage::ObserverLocation SatTrackerPage::observerLocation() const
 {
-    QDialog dialog(window());
-    dialog.setObjectName(QStringLiteral("satObserverDialog"));
-    dialog.setWindowTitle(tr("Beobachterstandort"));
-    auto* form = new QFormLayout(&dialog);
-    auto* latitude = coordinate("satLatitude", -90.0, 90.0, 5, latitude_, QStringLiteral("°"));
-    auto* longitude = coordinate("satLongitude", -180.0, 180.0, 5, longitude_, QStringLiteral("°"));
-    auto* altitude = coordinate("satAltitude", -500.0, 10000.0, 0, altitudeM_, QStringLiteral(" m"));
-    form->addRow(tr("Breite"), latitude);
-    form->addRow(tr("Länge"), longitude);
-    form->addRow(tr("Höhe"), altitude);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    form->addRow(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() == QDialog::Accepted) {
-        latitude_ = latitude->value();
-        longitude_ = longitude->value();
-        altitudeM_ = altitude->value();
-        saveConfiguration();
-    }
+    return {latitude_, longitude_, altitudeM_};
 }
 
-void SatTrackerPage::setObserverCoordinates(double latitude, double longitude)
+void SatTrackerPage::setObserverLocation(double latitude, double longitude, double altitudeM)
 {
-    if (!std::isfinite(latitude) || !std::isfinite(longitude) || std::abs(latitude) > 90 || std::abs(longitude) > 180) {
+    if (!std::isfinite(latitude) || !std::isfinite(longitude) || !std::isfinite(altitudeM) ||
+        std::abs(latitude) > 90 || std::abs(longitude) > 180 || altitudeM < -500 || altitudeM > 10000) {
         return;
     }
-    if (latitude == latitude_ && longitude == longitude_) {
+    if (latitude == latitude_ && longitude == longitude_ && altitudeM == altitudeM_) {
         return;
     }
     latitude_ = latitude;
     longitude_ = longitude;
+    altitudeM_ = altitudeM;
     saveConfiguration();
+}
+
+void SatTrackerPage::setObserverCoordinates(double latitude, double longitude)
+{
+    setObserverLocation(latitude, longitude, altitudeM_);
 }
 
 void SatTrackerPage::publishMap()

@@ -20,6 +20,7 @@ inline const auto txLevel = QStringLiteral("txLevelRelative");
 inline const auto waterfallId = QStringLiteral("waterfallId");
 inline const auto audioCapture = QStringLiteral("audio/capture");
 inline const auto audioPlayback = QStringLiteral("audio/playback");
+inline const auto qrzApiKey = QStringLiteral("ft4-8/qrzApiKey");
 inline const auto kgstvCallsign = QStringLiteral("kgstv/callsign");
 inline const auto kgstvTxModulation = QStringLiteral("kgstv/txModulation");
 inline const auto kgstvRxModulation = QStringLiteral("kgstv/rxModulation");

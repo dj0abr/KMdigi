@@ -22,9 +22,16 @@ class SatTrackerPage final : public QWidget {
     Q_OBJECT
 
 public:
+    struct ObserverLocation {
+        double latitude;
+        double longitude;
+        double altitudeM;
+    };
+
     explicit SatTrackerPage(QSettings& settings, QWidget* parent = nullptr);
     ~SatTrackerPage() override;
-    void editObserver();
+    ObserverLocation observerLocation() const;
+    void setObserverLocation(double latitude, double longitude, double altitudeM);
     void setObserverCoordinates(double latitude, double longitude);
     void publishMap();
 

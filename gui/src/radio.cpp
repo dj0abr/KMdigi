@@ -166,6 +166,14 @@ void Radio::setFtStation(const FtStation& station)
     }
 }
 
+void Radio::setQrzApiKey(const QString& key)
+{
+    qrzApiKey_ = key.trimmed();
+    if (selection_->id == QStringLiteral("ft4-8") && modem_) {
+        static_cast<FtModem&>(*modem_).setQrzApiKey(qrzApiKey_);
+    }
+}
+
 void Radio::ftCommand(const ft8::Command& command)
 {
     if (selection_->id == QStringLiteral("ft4-8") && modemReady_ && audioStarted_ && !replaying_ &&
@@ -271,7 +279,7 @@ UiText Radio::stopAudioSession()
 
 void Radio::applyDevices(const QString& captureKey, const QString& playbackKey)
 {
-    if (recording_ || replaying_) {
+    if (recording_ || replaying_ || transmitting_) {
         return;
     }
     const bool restart = audioStarted_;
@@ -391,6 +399,7 @@ void Radio::activateMode()
     const int mode = receiveModes_.value(selection_->id);
     if (selection_->id == QStringLiteral("ft4-8")) {
         auto ft = std::make_unique<FtModem>(audio_, ftStation_);
+        ft->setQrzApiKey(qrzApiKey_);
         connect(ft.get(), &FtModem::updated, this, &Radio::ftUpdated);
         modem_ = std::move(ft);
     } else {
