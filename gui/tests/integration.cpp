@@ -3,6 +3,8 @@
 #include "language.hpp"
 #include "modes.hpp"
 #include "radio.hpp"
+#include "sat_map_page.hpp"
+#include "satellite_filters.hpp"
 #include "settings.hpp"
 #include "window.hpp"
 
@@ -17,15 +19,19 @@
 #include <KMsstv/KMsstv.hpp>
 #include <KMwaterfalltext/WaterfallTextProtocol.hpp>
 #include <lwkit/ModuleEvent.hpp>
+#include <sattracker/tracker.hpp>
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDataStream>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QElapsedTimer>
@@ -44,6 +50,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkDatagram>
+#include <QNetworkProxy>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -51,12 +58,16 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSet>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTextBrowser>
@@ -103,10 +114,92 @@ void disableAudioForLayoutTest()
     config.setValue(settings::audioPlayback, disabledDeviceKey);
 }
 
+const QByteArray satTrackerCsvHeader =
+    "OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,"
+    "ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,"
+    "ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT\n";
+const QByteArray satTrackerLeoOrbit = "15.49315858,.00045965,51.6332,288.5889,205.0015,155.0751";
+const QString satTrackerEpochFormat = QStringLiteral("yyyy-MM-dd'T'HH:mm:ss.zzz");
+
+QByteArray satTrackerCsvRecord(int noradId, const QDateTime& epoch, const QByteArray& orbit,
+                               const QByteArray& name = "Test satellite")
+{
+    return name + ",1998-067A," + epoch.toString(satTrackerEpochFormat).toLatin1()
+           + ',' + orbit + ",0,U," + QByteArray::number(noradId) + ",999,1,0,0,0\n";
+}
+
+QJsonObject satTrackerAmsatRecord(int noradId, const QDateTime& epoch)
+{
+    return {{"AMSAT_NAME", "Test satellite"}, {"OBJECT_NAME", "Test satellite"}, {"OBJECT_ID", "1998-067A"},
+            {"EPOCH", epoch.toString(satTrackerEpochFormat)}, {"MEAN_MOTION", 15.49315858},
+            {"ECCENTRICITY", 0.00045965}, {"INCLINATION", 51.6332}, {"RA_OF_ASC_NODE", 288.5889},
+            {"ARG_OF_PERICENTER", 205.0015}, {"MEAN_ANOMALY", 155.0751}, {"EPHEMERIS_TYPE", 0},
+            {"CLASSIFICATION_TYPE", "U"}, {"NORAD_CAT_ID", noradId}, {"ELEMENT_SET_NO", 999},
+            {"REV_AT_EPOCH", 1}, {"BSTAR", 0}, {"MEAN_MOTION_DOT", 0}, {"MEAN_MOTION_DDOT", 0}};
+}
+
+bool writeSatTrackerCache(const QTemporaryDir& cache, const QString& name, const QByteArray& bytes,
+                          const QDateTime& modified = {})
+{
+    QFile file(cache.filePath(name));
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.flush() &&
+        (!modified.isValid() || file.setFileTime(modified, QFileDevice::FileModificationTime));
+}
+
+bool sendSatTrackerStation(QUdpSocket& client, quint16 controlPort, int noradId,
+                           const QJsonValue& observer = QJsonObject{{"latitude", 48.1374},
+                               {"longitude", 11.5755}, {"altitudeM", 520}})
+{
+    const QJsonObject configuration{{"v", 1}, {"type", "configure"}, {"id", noradId},
+        {"observer", observer}, {"minimumElevation", 10}};
+    const auto request = QJsonDocument(configuration).toJson(QJsonDocument::Compact);
+    return client.writeDatagram(request, QHostAddress::LocalHost, controlPort) == request.size();
+}
+
+QByteArray fixtureMeanAnomaly(const QDateTime& epoch, double longitude)
+{
+    // Position an equatorial fixture near the given meridian at its epoch.
+    const QDateTime j2000(QDate(2000, 1, 1), QTime(12, 0), Qt::UTC);
+    const double days = j2000.msecsTo(epoch) / 86'400'000.0;
+    const double anomaly = std::fmod(std::fmod(280.46061837 + 360.98564736629 * days + longitude, 360) + 360, 360);
+    return QByteArray::number(anomaly, 'f', 6);
+}
+
+QByteArray geostationaryFixtureOrbit(const QDateTime& epoch, double longitude)
+{
+    return "1.0027,.0001,.01,0,0," + fixtureMeanAnomaly(epoch, longitude);
+}
+
+QByteArray equatorialFixtureOrbit(const QDateTime& epoch, double longitude)
+{
+    return "15.0,.0001,0,0,0," + fixtureMeanAnomaly(epoch, longitude);
+}
+
+class SatTrackerTestProxy final : public QNetworkProxyFactory {
+public:
+    explicit SatTrackerTestProxy(quint16 port) : port_(port) {}
+
+    QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& query) override
+    {
+        const auto isTrackerFeed = [](const QString& host) {
+            return host == QStringLiteral("celestrak.org") || host == QStringLiteral("newark192.amsat.org");
+        };
+        if (isTrackerFeed(query.url().host()) || isTrackerFeed(query.peerHostName())) {
+            return {QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), port_)};
+        }
+        return {QNetworkProxy(QNetworkProxy::NoProxy)};
+    }
+
+private:
+    const quint16 port_;
+};
+
 class Integration final : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase();
+    void cleanupTestCase();
     void audioUdpControl();
     void rttyUdpControl();
     void sstvUdpControl();
@@ -117,6 +210,20 @@ private slots:
     void modemHandover();
     void waterfallText();
     void workspace();
+    void satTrackerFilterMatches();
+    void satTrackerRadioProfiles();
+    void satTrackerTabs();
+    void satMapLayerPersistence();
+    void satMapObserverSelection();
+    void satTrackerObserverSetup_data();
+    void satTrackerObserverSetup();
+    void satTrackerUdpControl_data();
+    void satTrackerUdpControl();
+    void satTrackerMapDatagrams();
+    void satTrackerUpcomingDatagrams();
+    void satTrackerMixedFeeds();
+    void satTrackerAutomaticDownloads_data();
+    void satTrackerAutomaticDownloads();
     void aboutDialog();
     void ftWorkspace();
     void ftTransmitWithoutArming();
@@ -137,8 +244,27 @@ private slots:
     void recordOpenedFolder(const QUrl& url) { openedFolder_ = url; }
 
 private:
+    QTcpServer trackerProxy_;
     QUrl openedFolder_;
 };
+
+void Integration::initTestCase()
+{
+    // MainWindow starts the tracker even when a test only exercises its digital tab.
+    QVERIFY(trackerProxy_.listen(QHostAddress::LocalHost));
+    connect(&trackerProxy_, &QTcpServer::newConnection, this, [this] {
+        while (auto* connection = trackerProxy_.nextPendingConnection()) {
+            connection->abort();
+            connection->deleteLater();
+        }
+    });
+    QNetworkProxyFactory::setApplicationProxyFactory(new SatTrackerTestProxy(trackerProxy_.serverPort()));
+}
+
+void Integration::cleanupTestCase()
+{
+    QNetworkProxyFactory::setApplicationProxyFactory(nullptr);
+}
 
 void Integration::audioUdpControl()
 {
@@ -943,7 +1069,7 @@ void Integration::workspace()
     MainWindow window;
     window.show();
     auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-    auto* pages = window.findChild<QStackedWidget*>();
+    auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
     QVERIFY(selector && pages);
     QVERIFY(!window.findChild<QPushButton*>(QStringLiteral("audioToggle")));
     auto* gain = window.findChild<QSlider*>(QStringLiteral("rxLevel"));
@@ -952,6 +1078,17 @@ void Integration::workspace()
     QCOMPARE(selector->count(), 7);
     auto* waterfallId = window.findChild<QCheckBox*>(QStringLiteral("waterfallId"));
     QVERIFY(waterfallId && waterfallId->isEnabled() && !waterfallId->isChecked());
+    auto* level = window.findChild<QSlider*>(QStringLiteral("txLevel"));
+    QVERIFY(level && level->isVisible());
+    QVERIFY(gain->isVisible());
+    QCOMPARE(selector->parentWidget(), waterfallId->parentWidget());
+    const auto* controls = waterfallId->parentWidget()->parentWidget();
+    const auto* levels = level->parentWidget()->parentWidget();
+    QCOMPARE(gain->parentWidget()->parentWidget(), levels);
+    QVERIFY(controls->isAncestorOf(levels));
+    const auto txLeft = level->mapTo(controls, QPoint()).x();
+    QVERIFY(txLeft >= waterfallId->mapTo(controls, QPoint()).x() + waterfallId->width());
+    QVERIFY(gain->mapTo(controls, QPoint()).x() >= txLeft + level->width());
     QCOMPARE(rttyMode().waterfallIdLabel(0), QStringLiteral("RTTY"));
     QCOMPARE(sstvMode().waterfallIdLabel(int(kmsstv::Mode::martin2)), QStringLiteral("SSTV MARTIN2"));
     QCOMPARE(sstvMode().waterfallIdLabel(int(kmsstv::Mode::scottie1)), QStringLiteral("SSTV SCOTTIE1"));
@@ -973,9 +1110,8 @@ void Integration::workspace()
     }
     selector->setCurrentIndex(selector->findData(QStringLiteral("kgstv")));
     auto* modulation = window.findChild<QComboBox*>(QStringLiteral("kgstvModulation"));
-    auto* level = window.findChild<QSlider*>(QStringLiteral("txLevel"));
     auto* kgstvPlot = window.findChild<QWidget*>(QStringLiteral("kgstvConstellation"));
-    QVERIFY(modulation && level && kgstvPlot);
+    QVERIFY(modulation && kgstvPlot);
     QTRY_VERIFY(modulation->isVisible());
     QCOMPARE(modulation->count(), 5);
     QVERIFY(level->isVisible());
@@ -1049,6 +1185,1043 @@ void Integration::workspace()
     }
 }
 
+
+void Integration::satTrackerFilterMatches()
+{
+    constexpr int iss = 25544;
+    constexpr int so50 = 27607;
+    constexpr int co65 = 32785;
+    constexpr int cubeBug2 = 39440;
+    constexpr int qo100 = 43700;
+    constexpr int inactive = 20437;
+    constexpr int unavailable = 35935;
+    const QJsonArray catalog{
+        QJsonObject{{"id", iss}, {"name", "ISS (ZARYA)"}},
+        QJsonObject{{"id", so50}, {"name", "SAUDISAT 1C"}},
+        QJsonObject{{"id", so50}, {"name", "SO-50"}},
+        QJsonObject{{"id", co65}, {"name", "CUTE-1.7 + APD II"}},
+        QJsonObject{{"id", cubeBug2}, {"name", "CUBEBUG-2"}},
+        QJsonObject{{"id", qo100}, {"name", "ES'HAIL 2"}},
+        QJsonObject{{"id", inactive}, {"name", "UO-14"}},
+        QJsonObject{{"id", unavailable}, {"name", "ITUpSat-1"}, {"available", false}},
+    };
+    const auto ids = [](const auto& matches) {
+        QSet<int> result;
+        for (const auto& match : matches) {
+            result.insert(match.id);
+        }
+        return result;
+    };
+    const auto matching = [&](const SatelliteFilters& filters) {
+        return ids(matchSatellites(catalog, filters));
+    };
+
+    SatelliteFilters filters;
+    const auto unfiltered = matchSatellites(catalog, filters);
+    QCOMPARE(unfiltered.size(), 5);
+    QCOMPARE(ids(unfiltered), (QSet<int>{iss, so50, co65, cubeBug2, qo100}));
+
+    filters.name = QStringLiteral("saudisat 1c");
+    const auto alias = matchSatellites(catalog, filters);
+    QCOMPARE(alias.size(), 1);
+    QCOMPARE(alias.first().id, so50);
+    QCOMPARE(alias.first().name, QStringLiteral("SO-50"));
+    QVERIFY(alias.first().aliases.contains(QStringLiteral("SaudiSat-1C")));
+    filters.name = QString::number(so50);
+    QCOMPARE(matching(filters), QSet<int>{so50});
+
+    filters = {};
+    filters.radio = true;
+    QCOMPARE(matching(filters), (QSet<int>{iss, so50, qo100}));
+    filters.telemetry = true;
+    QCOMPARE(matching(filters), ids(unfiltered));
+    filters.radio = false;
+    QCOMPARE(matching(filters), (QSet<int>{co65, cubeBug2}));
+    filters.beacon = QStringLiteral("70cm");
+    QCOMPARE(matching(filters), (QSet<int>{co65, cubeBug2}));
+
+    filters = {};
+    filters.mode = QStringLiteral("FM");
+    filters.uplink = QStringLiteral("2m");
+    filters.downlink = QStringLiteral("70cm");
+    QCOMPARE(matching(filters), (QSet<int>{iss, so50}));
+    filters.downlink = QStringLiteral("2m");
+    QVERIFY(matching(filters).isEmpty());
+
+    filters = {};
+    filters.mode = QStringLiteral("SSB");
+    filters.uplink = QStringLiteral("13cm");
+    filters.downlink = QStringLiteral("3cm");
+    QCOMPARE(matching(filters), QSet<int>{qo100});
+}
+
+void Integration::satTrackerRadioProfiles()
+{
+    const auto iss = satelliteRadioProfiles(25544);
+    QVERIFY(std::any_of(iss.cbegin(), iss.cend(), [](const auto& profile) {
+        return profile.mode == QStringLiteral("FM") && profile.ctcss == QStringLiteral("67.0 Hz");
+    }));
+    const auto qo100 = satelliteRadioProfiles(43700);
+    QVERIFY(std::any_of(qo100.cbegin(), qo100.cend(), [](const auto& profile) {
+        return profile.uplink.isEmpty() && profile.downlink.isEmpty()
+            && profile.beacon == QStringLiteral("10489.750 MHz");
+    }));
+    QVERIFY(satelliteRadioProfiles(999'999'998).isEmpty());
+}
+
+void Integration::satTrackerTabs()
+{
+    QTemporaryDir config;
+    QVERIFY(config.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    const auto previousApplication = QCoreApplication::applicationName();
+    const auto restoreApplication = qScopeGuard([previousApplication] {
+        QCoreApplication::setApplicationName(previousApplication);
+    });
+    QCoreApplication::setApplicationName(QFileInfo(config.path()).fileName());
+    disableAudioForLayoutTest();
+    QSettings().setValue(settings::language, QStringLiteral("de"));
+
+    const auto cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QVERIFY(!cacheRoot.isEmpty());
+    QDir cache(QDir(cacheRoot).filePath(QStringLiteral("sattracker")));
+    QVERIFY(!cache.exists());
+    QVERIFY(QDir().mkpath(cache.path()));
+    const auto removeCache = qScopeGuard([&] {
+        cache.removeRecursively();
+        QDir().rmdir(cacheRoot);
+    });
+    QFile elements(cache.filePath(QStringLiteral("celestrak.csv")));
+    QVERIFY(elements.open(QIODevice::WriteOnly));
+    const auto epoch = QDateTime::currentDateTimeUtc().addSecs(-60);
+    const auto overStation = geostationaryFixtureOrbit(epoch, 0);
+    // The equatorial fixture passes 0° longitude about 75 minutes after startup.
+    constexpr double relativeRate = (15.0 - 1.002737909) * 360 / 1440;
+    const auto latePass = equatorialFixtureOrbit(epoch, -76 * relativeRate);
+    const auto csv = satTrackerCsvHeader + satTrackerCsvRecord(43700, epoch, overStation)
+        + satTrackerCsvRecord(27607, epoch, latePass, "SO-50")
+        + satTrackerCsvRecord(32785, epoch, overStation, "CO-65");
+    QCOMPARE(elements.write(csv), qint64(csv.size()));
+    elements.close();
+
+    MainWindow window;
+    window.show();
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto* digital = window.findChild<QWidget*>(QStringLiteral("digitalModesPage"));
+    auto* tracker = window.findChild<QWidget*>(QStringLiteral("satTrackerPage"));
+    auto* map = window.findChild<QWidget*>(QStringLiteral("satMapPage"));
+    QVERIFY(tabs && digital && tracker && map);
+    QCOMPARE(tabs->count(), 3);
+    QCOMPARE(tabs->widget(0), digital);
+    QCOMPARE(tabs->widget(1), tracker);
+    QCOMPARE(tabs->widget(2), map);
+    QCOMPARE(tabs->currentWidget(), digital);
+    auto* rxLevel = digital->findChild<QSlider*>(QStringLiteral("rxLevel"));
+    auto* txLevel = digital->findChild<QSlider*>(QStringLiteral("txLevel"));
+    QVERIFY(rxLevel && rxLevel->isVisible() && txLevel && txLevel->isVisible());
+
+    auto* timestamp = tracker->findChild<QLabel*>(QStringLiteral("satSampleTime"));
+    QVERIFY(timestamp);
+    tabs->setCurrentWidget(tracker);
+    QTRY_VERIFY(tracker->isVisible());
+    QVERIFY(!digital->isVisible());
+    QVERIFY(!rxLevel->isVisible() && !txLevel->isVisible());
+    const auto initialTimestamp = timestamp->text();
+    QTRY_VERIFY_WITH_TIMEOUT(timestamp->text() != initialTimestamp, 3500);
+
+    tabs->setCurrentWidget(digital);
+    QVERIFY(digital->isVisible());
+    QVERIFY(!tracker->isVisible());
+    QVERIFY(rxLevel->isVisible() && txLevel->isVisible());
+    const auto previousSample = timestamp->text();
+    QTRY_VERIFY_WITH_TIMEOUT(timestamp->text() != previousSample, 3500);
+    tabs->setCurrentWidget(tracker);
+    QVERIFY(timestamp->isVisible());
+
+    auto* satellite = tracker->findChild<QLabel*>(QStringLiteral("satSatellite"));
+    auto* filterButton = tracker->findChild<QPushButton*>(QStringLiteral("satFilterOpen"));
+    auto* profiles = tracker->findChild<QTableWidget*>(QStringLiteral("satTransponderProfiles"));
+    auto* mapStatus = map->findChild<QLabel*>(QStringLiteral("satMapStatus"));
+    QVERIFY(satellite && filterButton && profiles && mapStatus);
+    QVERIFY(!tracker->findChild<QComboBox*>(QStringLiteral("satSatellite")));
+    QVERIFY(satellite->font().bold());
+    QCOMPARE(filterButton->text(), QStringLiteral("Auswahl"));
+    QCOMPARE(satellite->text(), QStringLiteral("ISS"));
+
+    tabs->setCurrentWidget(map);
+    QVERIFY(map->isVisible());
+    QVERIFY(!rxLevel->isVisible() && !txLevel->isVisible());
+    QTRY_COMPARE(map->accessibleDescription(), QStringLiteral("ISS"));
+    QTRY_VERIFY(mapStatus->isVisible());
+
+    tabs->setCurrentWidget(tracker);
+    const auto useFilter = [&](int satelliteId, const SatelliteFilters& filters, bool reopen = false) {
+        bool handled = false;
+        QTimer respond;
+        respond.setSingleShot(true);
+        connect(&respond, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) {
+                return;
+            }
+            const auto closeUnexpectedDialog = qScopeGuard([dialog] {
+                if (dialog->isVisible()) {
+                    dialog->reject();
+                }
+            });
+            QCOMPARE(dialog->objectName(), QStringLiteral("satFilterDialog"));
+            auto* name = dialog->findChild<QLineEdit*>(QStringLiteral("satFilterName"));
+            auto* radio = dialog->findChild<QCheckBox*>(QStringLiteral("satFilterRadio"));
+            auto* mode = dialog->findChild<QLineEdit*>(QStringLiteral("satFilterMode"));
+            auto* uplink = dialog->findChild<QComboBox*>(QStringLiteral("satFilterUplink"));
+            auto* downlink = dialog->findChild<QComboBox*>(QStringLiteral("satFilterDownlink"));
+            auto* results = dialog->findChild<QTableWidget*>(QStringLiteral("satFilterResults"));
+            auto* choose = dialog->findChild<QPushButton*>(QStringLiteral("satFilterChoose"));
+            QVERIFY(name && radio && mode && uplink && downlink && results && choose);
+            if (reopen) {
+                QCOMPARE(name->text(), filters.name);
+                QCOMPARE(radio->isChecked(), filters.radio);
+                QCOMPARE(mode->text(), filters.mode);
+                QCOMPARE(uplink->currentData().toString(), filters.uplink);
+                QCOMPARE(downlink->currentData().toString(), filters.downlink);
+            } else {
+                name->setText(filters.name);
+                radio->setChecked(filters.radio);
+                mode->setText(filters.mode);
+                uplink->setCurrentIndex(uplink->findData(filters.uplink));
+                downlink->setCurrentIndex(downlink->findData(filters.downlink));
+            }
+            QTRY_COMPARE(results->rowCount(), 1);
+            const auto* match = results->item(0, 0);
+            QVERIFY(match);
+            QCOMPARE(match->data(Qt::UserRole).toInt(), satelliteId);
+            if (!reopen) {
+                results->selectRow(0);
+                QVERIFY(choose->isEnabled());
+                choose->click();
+            } else {
+                auto* upcoming = dialog->findChild<QPushButton*>(QStringLiteral("satFilterUpcoming"));
+                QVERIFY(upcoming && upcoming->isCheckable());
+                QVERIFY(!upcoming->isChecked());
+                const auto onlyResult = [results](int id) {
+                    if (results->rowCount() != 1) {
+                        return false;
+                    }
+                    const auto* item = results->item(0, 0);
+                    return item && item->data(Qt::UserRole).toInt() == id;
+                };
+                upcoming->click();
+                QVERIFY(upcoming->isChecked());
+                QTRY_VERIFY(onlyResult(43700));
+                QCOMPARE(satellite->text(), QStringLiteral("SO-50"));
+
+                upcoming->click();
+                QVERIFY(!upcoming->isChecked());
+                QTRY_VERIFY(onlyResult(satelliteId));
+                QCOMPARE(name->text(), filters.name);
+                QCOMPARE(radio->isChecked(), filters.radio);
+                QCOMPARE(mode->text(), filters.mode);
+                QCOMPARE(uplink->currentData().toString(), filters.uplink);
+                QCOMPARE(downlink->currentData().toString(), filters.downlink);
+            }
+            handled = true;
+        });
+        respond.start(0);
+        filterButton->click();
+        return handled;
+    };
+
+    const auto hasProfile = [profiles](const QString& uplink, const QString& downlink, const QString& mode) {
+        for (int row = 0; row < profiles->rowCount(); ++row) {
+            const auto* tx = profiles->item(row, 1);
+            const auto* rx = profiles->item(row, 2);
+            const auto* modulation = profiles->item(row, 3);
+            if (tx && rx && modulation && tx->text().contains(uplink) && rx->text().contains(downlink)
+                && modulation->text().contains(mode)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    SatelliteFilters filters;
+    filters.name = QStringLiteral("43700");
+    filters.mode = QStringLiteral("SSB");
+    filters.uplink = QStringLiteral("13cm");
+    filters.downlink = QStringLiteral("3cm");
+    QVERIFY(useFilter(43700, filters));
+    QTRY_COMPARE(satellite->text(), QStringLiteral("QO-100"));
+    QTRY_VERIFY(hasProfile(QStringLiteral("2400.000"), QStringLiteral("10489.500"), QStringLiteral("SSB")));
+    QVERIFY(profiles->isVisible());
+    tabs->setCurrentWidget(map);
+    QTRY_COMPARE(map->accessibleDescription(), QStringLiteral("QO-100"));
+    QTRY_VERIFY(!mapStatus->isVisible());
+
+    tabs->setCurrentWidget(tracker);
+    filters.name = QStringLiteral("SaudiSat-1C");
+    filters.radio = true;
+    filters.mode = QStringLiteral("FM");
+    filters.uplink = QStringLiteral("2m");
+    filters.downlink = QStringLiteral("70cm");
+    QVERIFY(useFilter(27607, filters));
+    QTRY_COMPARE(satellite->text(), QStringLiteral("SO-50"));
+    QCOMPARE(QSettings().value(QStringLiteral("satTracker/satelliteId")).toInt(), 27607);
+    QTRY_VERIFY(hasProfile(QStringLiteral("145.850"), QStringLiteral("436.795"), QStringLiteral("FM")));
+    QVERIFY(!hasProfile(QStringLiteral("2400.000"), QStringLiteral("10489.500"), QStringLiteral("SSB")));
+    tabs->setCurrentWidget(map);
+    QTRY_COMPARE(map->accessibleDescription(), QStringLiteral("SO-50"));
+    QTRY_VERIFY(!mapStatus->isVisible());
+    tabs->setCurrentWidget(tracker);
+    QVERIFY(useFilter(27607, filters, true));
+}
+
+void Integration::satMapLayerPersistence()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("map.ini"));
+    const auto layerName = QStringLiteral("satMapLayer");
+    const auto vector = QStringLiteral("vector");
+    const auto satellite = QStringLiteral("satellite");
+
+    {
+        QSettings preferences(path, QSettings::IniFormat);
+        SatMapPage page(preferences);
+        auto* layer = page.findChild<QComboBox*>(layerName);
+        QVERIFY(layer);
+        QCOMPARE(layer->currentData().toString(), vector);
+        const auto satelliteIndex = layer->findData(satellite);
+        QVERIFY(satelliteIndex >= 0);
+        layer->setCurrentIndex(satelliteIndex);
+        QCOMPARE(layer->currentData().toString(), satellite);
+        QCOMPARE(preferences.value(settings::satMapLayer).toString(), satellite);
+        preferences.sync();
+    }
+
+    {
+        QSettings preferences(path, QSettings::IniFormat);
+        SatMapPage page(preferences);
+        auto* layer = page.findChild<QComboBox*>(layerName);
+        auto* canvas = page.findChild<QWidget*>(QStringLiteral("satMapCanvas"));
+        QVERIFY(layer && canvas);
+        QCOMPARE(layer->currentData().toString(), satellite);
+        page.resize(720, 440);
+        page.show();
+        QCoreApplication::processEvents();
+        const QRect view(canvas->mapTo(&page, QPoint{}), canvas->size());
+        QVERIFY(view.isValid());
+        const auto satelliteImage = page.grab(view).toImage();
+
+        const auto vectorIndex = layer->findData(vector);
+        QVERIFY(vectorIndex >= 0);
+        layer->setCurrentIndex(vectorIndex);
+        QCOMPARE(layer->currentData().toString(), vector);
+        const auto vectorImage = page.grab(view).toImage();
+        QVERIFY(!satelliteImage.isNull() && !vectorImage.isNull());
+        QCOMPARE(satelliteImage.size(), vectorImage.size());
+        QVERIFY(satelliteImage != vectorImage);
+        QCOMPARE(preferences.value(settings::satMapLayer).toString(), vector);
+        preferences.sync();
+    }
+
+    const auto reopenedLayer = [&] {
+        QSettings preferences(path, QSettings::IniFormat);
+        SatMapPage page(preferences);
+        const auto* layer = page.findChild<QComboBox*>(layerName);
+        return layer ? layer->currentData().toString() : QString{};
+    };
+    QCOMPARE(reopenedLayer(), vector);
+    {
+        QSettings preferences(path, QSettings::IniFormat);
+        preferences.setValue(settings::satMapLayer, QStringLiteral("invalid"));
+        preferences.sync();
+    }
+    QCOMPARE(reopenedLayer(), vector);
+}
+
+void Integration::satMapObserverSelection()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    const auto previousApplication = QCoreApplication::applicationName();
+    const auto restoreApplication = qScopeGuard([previousApplication] {
+        QCoreApplication::setApplicationName(previousApplication);
+    });
+    QCoreApplication::setApplicationName(QFileInfo(directory.path()).fileName());
+    disableAudioForLayoutTest();
+
+    const auto latitudeKey = QStringLiteral("satTracker/latitude");
+    const auto longitudeKey = QStringLiteral("satTracker/longitude");
+    const auto altitudeKey = QStringLiteral("satTracker/altitudeM");
+    QSettings preferences;
+    preferences.setValue(settings::language, QStringLiteral("en"));
+    preferences.setValue(latitudeKey, 23.0);
+    preferences.setValue(longitudeKey, -110.0);
+    preferences.setValue(altitudeKey, 654.0);
+    preferences.sync();
+
+    const auto cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QVERIFY(!cacheRoot.isEmpty());
+    const auto cacheDirectory = QDir(cacheRoot).filePath(QStringLiteral("sattracker"));
+    QVERIFY(!QFileInfo::exists(cacheDirectory));
+    const auto removeCache = qScopeGuard([&] {
+        QDir(cacheDirectory).removeRecursively();
+        QDir().rmdir(cacheRoot);
+    });
+
+    MainWindow window;
+    window.resize(960, 740);
+    window.show();
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto* map = window.findChild<QWidget*>(QStringLiteral("satMapPage"));
+    auto* tracker = window.findChild<QWidget*>(QStringLiteral("satTrackerPage"));
+    auto* observerSetup = window.findChild<QAction*>(QStringLiteral("satObserverSetup"));
+    QVERIFY(tabs && map && tracker && observerSetup);
+    auto* canvas = map->findChild<QWidget*>(QStringLiteral("satMapCanvas"));
+    auto* zoomIn = map->findChild<QPushButton*>(QStringLiteral("satMapZoomIn"));
+    auto* reset = map->findChild<QPushButton*>(QStringLiteral("satMapReset"));
+    auto* mapStatus = map->findChild<QLabel*>(QStringLiteral("satMapStatus"));
+    auto* observerLabel = tracker->findChild<QLabel*>(QStringLiteral("satObserverLocation"));
+    QVERIFY(canvas && zoomIn && reset && mapStatus && observerLabel);
+    const auto originalLabel = observerLabel->text();
+    tabs->setCurrentWidget(map);
+    QTRY_VERIFY(mapStatus->isVisible());
+
+    const auto viewRect = [canvas, map] {
+        return QRectF(canvas->mapTo(map, QPoint{}), canvas->size());
+    };
+    const auto fit = [](const QRectF& view) {
+        return std::min(view.width() / 360.0, view.height() / 180.0);
+    };
+    const auto nearObserver = [&](double latitude, double longitude) {
+        return std::abs(preferences.value(latitudeKey).toDouble() - latitude) < 0.0001
+            && std::abs(preferences.value(longitudeKey).toDouble() - longitude) < 0.0001;
+    };
+    const auto baseView = viewRect();
+    QVERIFY(baseView.isValid());
+    const double baseScale = fit(baseView);
+    const auto onEarth = (baseView.center() + QPointF(35 * baseScale, 12 * baseScale)).toPoint();
+
+    QTest::mouseClick(map, Qt::LeftButton, Qt::NoModifier, onEarth);
+    QTest::mouseDClick(map, Qt::RightButton, Qt::NoModifier, onEarth);
+    const auto letterbox = (baseView.height() > baseView.width() / 2
+        ? QPointF(baseView.center().x(), baseView.top() + 4)
+        : QPointF(baseView.left() + 4, baseView.center().y())).toPoint();
+    QVERIFY(baseView.contains(letterbox));
+    const auto projectedPadding = (QPointF(letterbox) - baseView.center()) / baseScale;
+    QVERIFY(std::abs(projectedPadding.x()) > 180 || std::abs(projectedPadding.y()) > 90);
+    QTest::mouseDClick(map, Qt::LeftButton, Qt::NoModifier, letterbox);
+    QCoreApplication::processEvents();
+    QVERIFY(nearObserver(23.0, -110.0));
+
+    QTest::mouseDClick(map, Qt::LeftButton, Qt::NoModifier, onEarth);
+    const auto unzoomed = (QPointF(onEarth) - baseView.center()) / baseScale;
+    QTRY_VERIFY(nearObserver(-unzoomed.y(), unzoomed.x()));
+
+    zoomIn->click();
+    const auto zoomView = viewRect();
+    const double zoomScale = fit(zoomView) * 1.5;
+    const int steps = int(std::lround(145.0 * zoomScale / 32.0));
+    for (int step = 0; step < steps; ++step) {
+        QTest::keyClick(map, Qt::Key_Right);
+    }
+    const auto overDateLine = (zoomView.center() + QPointF(55 * zoomScale, -15 * zoomScale)).toPoint();
+    QVERIFY(zoomView.contains(overDateLine));
+    const auto zoomed = (QPointF(overDateLine) - zoomView.center()) / zoomScale;
+    const double wrappedLongitude = std::remainder(zoomed.x() + steps * 32.0 / zoomScale, 360.0);
+    QVERIFY(wrappedLongitude < -140);
+    const QRect markerArea(overDateLine - QPoint(5, 5), QSize(11, 11));
+    const auto withoutMarker = map->grab(markerArea).toImage();
+    QVERIFY(!withoutMarker.isNull());
+    QTest::mouseDClick(map, Qt::LeftButton, Qt::NoModifier, overDateLine);
+    QTRY_VERIFY(nearObserver(-zoomed.y(), wrappedLongitude));
+    QTRY_VERIFY(map->grab(markerArea).toImage() != withoutMarker);
+    QVERIFY(mapStatus->isVisible());
+
+    reset->click();
+    for (int step = 0; step < 20 && zoomIn->isEnabled(); ++step) {
+        zoomIn->click();
+    }
+    QVERIFY(!zoomIn->isEnabled());
+    const auto maxView = viewRect();
+    const double maxScale = fit(maxView) * 128.0;
+    const auto maxZoomClick = (maxView.center() + QPointF(100, -73)).toPoint();
+    const auto selected = (QPointF(maxZoomClick) - maxView.center()) / maxScale;
+    QTest::mouseDClick(map, Qt::LeftButton, Qt::NoModifier, maxZoomClick);
+    QTRY_VERIFY(nearObserver(-selected.y(), selected.x()));
+    QCOMPARE(preferences.value(altitudeKey).toDouble(), 654.0);
+
+    preferences.sync();
+    const QSettings reopened;
+    const double latitude = reopened.value(latitudeKey).toDouble();
+    const double longitude = reopened.value(longitudeKey).toDouble();
+    QVERIFY(std::abs(latitude + selected.y()) < 0.0001);
+    QVERIFY(std::abs(longitude - selected.x()) < 0.0001);
+    QCOMPARE(reopened.value(altitudeKey).toDouble(), 654.0);
+    tabs->setCurrentWidget(tracker);
+    QVERIFY(observerLabel->text() != originalLabel);
+    const auto locale = observerLabel->locale();
+    QVERIFY(observerLabel->text().contains(locale.toString(latitude, 'f', 5)));
+    QVERIFY(observerLabel->text().contains(locale.toString(longitude, 'f', 5)));
+
+    bool inspected = false;
+    QTimer respond;
+    respond.setSingleShot(true);
+    connect(&respond, &QTimer::timeout, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        const auto close = qScopeGuard([dialog] { dialog->reject(); });
+        QCOMPARE(dialog->objectName(), QStringLiteral("satObserverDialog"));
+        const auto* lat = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude"));
+        const auto* lon = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLongitude"));
+        const auto* height = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satAltitude"));
+        QVERIFY(lat && lon && height);
+        QVERIFY(std::abs(lat->value() - latitude) < 0.0001);
+        QVERIFY(std::abs(lon->value() - longitude) < 0.0001);
+        QCOMPARE(height->value(), 654.0);
+        inspected = true;
+    });
+    respond.start(0);
+    observerSetup->trigger();
+    QVERIFY(inspected);
+}
+
+void Integration::satTrackerObserverSetup_data()
+{
+    QTest::addColumn<bool>("savedCoordinates");
+    QTest::newRow("default-station") << false;
+    QTest::newRow("legacy-saved-station") << true;
+}
+
+void Integration::satTrackerObserverSetup()
+{
+    QFETCH(bool, savedCoordinates);
+    QTemporaryDir config;
+    QVERIFY(config.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    const auto previousApplication = QCoreApplication::applicationName();
+    const auto restoreApplication = qScopeGuard([previousApplication] {
+        QCoreApplication::setApplicationName(previousApplication);
+    });
+    QCoreApplication::setApplicationName(QFileInfo(config.path()).fileName());
+    disableAudioForLayoutTest();
+    QSettings configValues;
+    configValues.setValue(settings::language, QStringLiteral("en"));
+    configValues.setValue(QStringLiteral("satTracker/satelliteId"), 43700);
+    configValues.setValue(QStringLiteral("satTracker/observerEnabled"), false);
+    if (savedCoordinates) {
+        configValues.setValue(QStringLiteral("satTracker/latitude"), 48.1374);
+        configValues.setValue(QStringLiteral("satTracker/longitude"), 11.5755);
+        configValues.setValue(QStringLiteral("satTracker/altitudeM"), 520);
+    }
+    configValues.sync();
+
+    const auto cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QVERIFY(!cacheRoot.isEmpty());
+    const auto cacheDirectory = QDir(cacheRoot).filePath(QStringLiteral("sattracker"));
+    QVERIFY(!QFileInfo::exists(cacheDirectory));
+    QVERIFY(QDir().mkpath(cacheDirectory));
+    const auto removeCache = qScopeGuard([&] {
+        QDir(cacheDirectory).removeRecursively();
+        QDir().rmdir(cacheRoot);
+    });
+    QFile elements(QDir(cacheDirectory).filePath(QStringLiteral("celestrak.csv")));
+    QVERIFY(elements.open(QIODevice::WriteOnly));
+    const auto epoch = QDateTime::currentDateTimeUtc().addSecs(-60);
+    const auto csv = satTrackerCsvHeader + satTrackerCsvRecord(43700, epoch, geostationaryFixtureOrbit(epoch, 0));
+    QCOMPARE(elements.write(csv), qint64(csv.size()));
+    elements.close();
+
+    MainWindow window;
+    window.resize(1100, 800);
+    window.show();
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto* tracker = window.findChild<QWidget*>(QStringLiteral("satTrackerPage"));
+    QVERIFY(tabs && tracker);
+    tabs->setCurrentWidget(tracker);
+    auto* observerSetup = window.findChild<QAction*>(QStringLiteral("satObserverSetup"));
+    auto* location = tracker->findChild<QLabel*>(QStringLiteral("satObserverLocation"));
+    auto* elevation = tracker->findChild<QLabel*>(QStringLiteral("satElevation"));
+    QVERIFY(observerSetup && location && elevation);
+    QVERIFY(!tracker->findChild<QCheckBox*>(QStringLiteral("satObserverEnabled")));
+    QVERIFY(!tracker->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude")));
+    QVERIFY(!tracker->findChild<QPushButton*>(QStringLiteral("satRefresh")));
+    const auto elevationDegrees = [elevation] {
+        return elevation->text().section(QChar(0x00b0), 0, 0).trimmed().toDouble();
+    };
+
+    if (savedCoordinates) {
+        QTRY_VERIFY(elevationDegrees() > 25 && elevationDegrees() < 40);
+    } else {
+        QTRY_VERIFY(elevationDegrees() > 87);
+    }
+
+    const auto editLatitude = [&](const QString& value, QDialogButtonBox::StandardButton action) {
+        bool submitted = false;
+        QTimer respond;
+        respond.setSingleShot(true);
+        connect(&respond, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) {
+                return;
+            }
+            const auto closeUnexpectedDialog = qScopeGuard([dialog] {
+                if (dialog->isVisible()) {
+                    dialog->reject();
+                }
+            });
+            if (dialog->objectName() != QStringLiteral("satObserverDialog")) {
+                return;
+            }
+            auto* latitude = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("satLatitude"));
+            const auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            auto* button = buttons ? buttons->button(action) : nullptr;
+            if (!latitude || !button) {
+                return;
+            }
+            latitude->setFocus();
+            latitude->selectAll();
+            QTest::keyClicks(latitude, value);
+            QTest::keyClick(latitude, Qt::Key_Tab);
+            button->click();
+            submitted = true;
+        });
+        respond.start(0);
+        observerSetup->trigger();
+        return submitted;
+    };
+
+    const auto originalLocation = location->text();
+    QVERIFY(editLatitude(QStringLiteral("70"), QDialogButtonBox::Ok));
+    QTRY_VERIFY(location->text() != originalLocation);
+    QTRY_VERIFY(elevationDegrees() > 8 && elevationDegrees() < 14);
+    QCOMPARE(configValues.value(QStringLiteral("satTracker/latitude")).toDouble(), 70.0);
+
+    const auto appliedLocation = location->text();
+    QVERIFY(editLatitude(QStringLiteral("20"), QDialogButtonBox::Cancel));
+    QCOMPARE(location->text(), appliedLocation);
+    QCOMPARE(configValues.value(QStringLiteral("satTracker/latitude")).toDouble(), 70.0);
+}
+
+void Integration::satTrackerUdpControl_data()
+{
+    QTest::addColumn<bool>("geostationary");
+    QTest::newRow("bounded-pass") << false;
+    QTest::newRow("continuous-visibility") << true;
+}
+
+void Integration::satTrackerUdpControl()
+{
+    QFETCH(bool, geostationary);
+    QTemporaryDir cache;
+    QVERIFY(cache.isValid());
+    const auto epoch = QDateTime::currentDateTimeUtc().addSecs(-60);
+    constexpr double longitude = 11.5755;
+    const auto orbit = geostationary ? geostationaryFixtureOrbit(epoch, longitude) : satTrackerLeoOrbit;
+    constexpr int satelliteId = 100001;
+    QVERIFY(writeSatTrackerCache(cache, QStringLiteral("celestrak.csv"),
+        satTrackerCsvHeader + satTrackerCsvRecord(satelliteId, epoch, orbit)));
+
+    QUdpSocket client;
+    QVERIFY(bindLoopback(client));
+    SatTracker worker(client.localPort(), cache.path());
+    QVERIFY(worker.controlPort() > 0);
+
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), satelliteId));
+
+    bool catalogContainsSatellite = false;
+    QJsonObject state;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (elapsed.elapsed() < 6000 && (!catalogContainsSatellite || state.isEmpty())) {
+        if (!client.hasPendingDatagrams() && !client.waitForReadyRead(200)) {
+            continue;
+        }
+        const auto packet = client.receiveDatagram();
+        QCOMPARE(packet.senderAddress(), QHostAddress(QHostAddress::LocalHost));
+        QCOMPARE(packet.senderPort(), worker.controlPort());
+        const auto message = QJsonDocument::fromJson(packet.data()).object();
+        QCOMPARE(message.value(QStringLiteral("v")).toInt(), 1);
+        const auto type = message.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("catalog")) {
+            const auto satellites = message.value(QStringLiteral("satellites")).toArray();
+            catalogContainsSatellite |= std::any_of(satellites.begin(), satellites.end(), [](const auto& entry) {
+                return entry.toObject().value(QStringLiteral("id")).toInt() == satelliteId;
+            });
+        } else if (type == QStringLiteral("state") &&
+                   message.value(QStringLiteral("id")).toInt() == satelliteId &&
+                   message.value(QStringLiteral("passState")).toString() != QStringLiteral("waiting") &&
+                   message.value(QStringLiteral("rangeKm")).isDouble()) {
+            state = message;
+        }
+    }
+
+    QVERIFY(catalogContainsSatellite);
+    QVERIFY(!state.isEmpty());
+    QVERIFY(state.value(QStringLiteral("azimuth")).isDouble());
+    QVERIFY(state.value(QStringLiteral("elevation")).isDouble());
+    QVERIFY(state.value(QStringLiteral("rangeRateKmS")).isDouble());
+    QVERIFY(state.value(QStringLiteral("rangeKm")).toDouble() > 0);
+    QCOMPARE(state.value(QStringLiteral("status")).toString(), QStringLiteral("cached"));
+    QVERIFY(QDateTime::fromString(state.value(QStringLiteral("time")).toString(), Qt::ISODate).isValid());
+    QVERIFY(QDateTime::fromString(state.value(QStringLiteral("epoch")).toString(), Qt::ISODate).isValid());
+    if (geostationary) {
+        QCOMPARE(state.value(QStringLiteral("passState")).toString(), QStringLiteral("continuous"));
+        QVERIFY(state.value(QStringLiteral("elevation")).toDouble() > 10);
+        QVERIFY(state.value(QStringLiteral("active")).isNull());
+        QVERIFY(state.value(QStringLiteral("next")).isNull());
+    } else {
+        QCOMPARE(state.value(QStringLiteral("passState")).toString(), QStringLiteral("bounded"));
+        const auto next = state.value(QStringLiteral("next")).toObject();
+        const auto rise = QDateTime::fromString(next.value(QStringLiteral("rise")).toString(), Qt::ISODate);
+        const auto peak = QDateTime::fromString(next.value(QStringLiteral("peak")).toString(), Qt::ISODate);
+        const auto set = QDateTime::fromString(next.value(QStringLiteral("set")).toString(), Qt::ISODate);
+        QVERIFY(rise.isValid() && peak.isValid() && set.isValid());
+        QVERIFY(rise < peak && peak < set);
+        QVERIFY(next.value(QStringLiteral("peakElevation")).toDouble() > 10);
+    }
+}
+
+void Integration::satTrackerMapDatagrams()
+{
+    QTemporaryDir cache;
+    QVERIFY(cache.isValid());
+    constexpr int satelliteId = 100001;
+    constexpr int missingId = 100002;
+    const auto epoch = QDateTime::currentDateTimeUtc().addSecs(-60);
+    QVERIFY(writeSatTrackerCache(cache, QStringLiteral("celestrak.csv"),
+        satTrackerCsvHeader + satTrackerCsvRecord(satelliteId, epoch, satTrackerLeoOrbit)));
+
+    QUdpSocket client;
+    QVERIFY(bindLoopback(client));
+    SatTracker worker(client.localPort(), cache.path());
+    QVERIFY(worker.controlPort() > 0);
+
+    const auto receiveState = [&](int noradId, bool requireStation = false) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < 3500) {
+            if (!client.hasPendingDatagrams() && !client.waitForReadyRead(200)) {
+                continue;
+            }
+            const auto packet = client.receiveDatagram();
+            if (packet.senderAddress() != QHostAddress::LocalHost || packet.senderPort() != worker.controlPort()) {
+                continue;
+            }
+            const auto message = QJsonDocument::fromJson(packet.data()).object();
+            if (message.value("v").toInt() == 1 && message.value("type").toString() == QStringLiteral("state") &&
+                message.value("id").toInt() == noradId &&
+                (!requireStation || message.value("rangeKm").isDouble())) {
+                return message;
+            }
+        }
+        return QJsonObject{};
+    };
+
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), satelliteId, QJsonValue::Null));
+    const auto state = receiveState(satelliteId);
+    QCOMPARE(state.value("status").toString(), QStringLiteral("no-observer"));
+    const auto map = state.value("map").toObject();
+    QVERIFY(!map.contains("observer"));
+    QVERIFY(map.value("latitude").isDouble() && map.value("longitude").isDouble());
+    const double latitude = map.value("latitude").toDouble();
+    const double longitude = map.value("longitude").toDouble();
+    QVERIFY(std::abs(latitude) <= 90 && std::abs(longitude) <= 180);
+    const double altitudeKm = map.value("altitudeKm").toDouble();
+    QVERIFY(altitudeKm > 200 && altitudeKm < 650);
+
+    const auto past = map.value("past").toArray();
+    const auto future = map.value("future").toArray();
+    QCOMPARE(past.size(), 61);
+    QCOMPARE(future.size(), 61);
+    const QJsonArray centre{latitude, longitude};
+    QCOMPARE(past.last().toArray(), centre);
+    QCOMPARE(future.first().toArray(), centre);
+    for (const auto& track : {past, future}) {
+        for (const auto& entry : track) {
+            const auto point = entry.toArray();
+            QCOMPARE(point.size(), 2);
+            QVERIFY(point.at(0).isDouble() && point.at(1).isDouble());
+            QVERIFY(std::abs(point.at(0).toDouble()) <= 90 && std::abs(point.at(1).toDouble()) <= 180);
+        }
+    }
+
+    const auto footprint = map.value("footprint").toArray();
+    QCOMPARE(footprint.size(), 121);
+    const double radians = std::acos(-1.0) / 180;
+    constexpr double earthRadiusKm = 6371.0088;
+    const double expectedCosine = earthRadiusKm / (earthRadiusKm + altitudeKm);
+    for (const auto& entry : footprint) {
+        const auto point = entry.toArray();
+        QCOMPARE(point.size(), 2);
+        QVERIFY(point.at(0).isDouble() && point.at(1).isDouble());
+        const double pointLatitude = point.at(0).toDouble() * radians;
+        const double deltaLongitude = (point.at(1).toDouble() - longitude) * radians;
+        const double actualCosine = std::sin(latitude * radians) * std::sin(pointLatitude) +
+            std::cos(latitude * radians) * std::cos(pointLatitude) * std::cos(deltaLongitude);
+        QVERIFY(std::abs(expectedCosine - actualCosine) < 0.001);
+    }
+
+    const QJsonObject station{{"latitude", 48.1374}, {"longitude", 11.5755}, {"altitudeM", 520}};
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), satelliteId, station));
+    const auto stationMap = receiveState(satelliteId, true).value("map").toObject();
+    const QJsonArray observer{station.value("latitude"), station.value("longitude")};
+    QCOMPARE(stationMap.value("observer").toArray(), observer);
+
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), missingId, station));
+    const auto missing = receiveState(missingId);
+    QVERIFY(!missing.isEmpty());
+    QVERIFY(!missing.contains("map"));
+}
+
+void Integration::satTrackerUpcomingDatagrams()
+{
+    QTemporaryDir cache;
+    QVERIFY(cache.isValid());
+    constexpr int geoAbove = 100001;
+    constexpr int geoBelow = 100002;
+    constexpr int leo = 100003;
+    constexpr int missing = 100004;
+    const auto epoch = QDateTime::currentDateTimeUtc().addSecs(-60);
+    const auto csv = satTrackerCsvHeader + satTrackerCsvRecord(geoAbove, epoch, geostationaryFixtureOrbit(epoch, 61.0))
+        + satTrackerCsvRecord(geoBelow, epoch, geostationaryFixtureOrbit(epoch, 62.4))
+        + satTrackerCsvRecord(leo, epoch, equatorialFixtureOrbit(epoch, 0));
+    QVERIFY(writeSatTrackerCache(cache, QStringLiteral("celestrak.csv"), csv));
+
+    QUdpSocket client;
+    QVERIFY(bindLoopback(client));
+    SatTracker worker(client.localPort(), cache.path());
+    QVERIFY(worker.controlPort() > 0);
+
+    const auto receive = [&](const auto& matches) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < 3500) {
+            if (!client.hasPendingDatagrams() && !client.waitForReadyRead(200)) {
+                continue;
+            }
+            const auto packet = client.receiveDatagram();
+            if (packet.senderAddress() != QHostAddress::LocalHost || packet.senderPort() != worker.controlPort()) {
+                continue;
+            }
+            const auto message = QJsonDocument::fromJson(packet.data()).object();
+            if (message.value("v").toInt() == 1 && matches(message)) {
+                return message;
+            }
+        }
+        return QJsonObject{};
+    };
+    const auto upcoming = [&](int request, const QJsonArray& ids, const QJsonObject& observer) {
+        const QJsonObject message{{"v", 1}, {"type", "upcoming"}, {"request", request},
+                                  {"ids", ids}, {"observer", observer}};
+        const auto bytes = QJsonDocument(message).toJson(QJsonDocument::Compact);
+        if (client.writeDatagram(bytes, QHostAddress::LocalHost, worker.controlPort()) != bytes.size()) {
+            return QJsonObject{};
+        }
+        return receive([request](const auto& reply) {
+            return reply.value("type").toString() == QStringLiteral("upcoming")
+                && reply.value("request").toInt() == request && reply.value("ids").isArray();
+        });
+    };
+    const auto stateFor = [&](int id) {
+        return receive([id](const auto& message) {
+            return message.value("type").toString() == QStringLiteral("state") && message.value("id").toInt() == id;
+        });
+    };
+    const QJsonObject origin{{"latitude", 0}, {"longitude", 0}, {"altitudeM", 0}};
+    const auto visible = upcoming(17, QJsonArray{geoAbove, geoBelow, missing, geoAbove}, origin);
+    QVERIFY(!visible.isEmpty());
+    QCOMPARE(visible.value("ids").toArray(), QJsonArray{geoAbove});
+
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), geoAbove, origin));
+    const auto above = stateFor(geoAbove).value("elevation");
+    QVERIFY(above.isDouble() && above.toDouble() > 20 && above.toDouble() < 22);
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), geoBelow, origin));
+    const auto below = stateFor(geoBelow).value("elevation");
+    QVERIFY(below.isDouble() && below.toDouble() > 19 && below.toDouble() < 20);
+
+    // At an equatorial waypoint, the satellite crosses overhead. Halfway along
+    // its future track is about 24 minutes ahead, while the past waypoint will
+    // only be crossed again after more than one hour.
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), leo, QJsonValue::Null));
+    const auto map = stateFor(leo).value("map").toObject();
+    const auto nextTrack = map.value("future").toArray();
+    const auto pastTrack = map.value("past").toArray();
+    QCOMPARE(nextTrack.size(), 61);
+    QCOMPARE(pastTrack.size(), 61);
+    const auto nextPoint = nextTrack.at(30).toArray();
+    const auto pastPoint = pastTrack.at(30).toArray();
+    QCOMPARE(nextPoint.size(), 2);
+    QCOMPARE(pastPoint.size(), 2);
+    const auto observerAt = [](const QJsonArray& point) {
+        return QJsonObject{{"latitude", point.at(0)}, {"longitude", point.at(1)}, {"altitudeM", 0}};
+    };
+    const auto futureObserver = observerAt(nextPoint);
+    QVERIFY(sendSatTrackerStation(client, worker.controlPort(), leo, futureObserver));
+    const auto current = receive([leo](const auto& message) {
+        return message.value("type").toString() == QStringLiteral("state") && message.value("id").toInt() == leo
+            && message.value("elevation").isDouble();
+    });
+    QVERIFY(!current.isEmpty());
+    QVERIFY(current.value("elevation").toDouble() < 20);
+
+    const auto future = upcoming(18, QJsonArray{leo}, futureObserver);
+    QVERIFY(!future.isEmpty());
+    QCOMPARE(future.value("ids").toArray(), QJsonArray{leo});
+
+    const auto late = upcoming(19, QJsonArray{leo}, observerAt(pastPoint));
+    QVERIFY(!late.isEmpty());
+    QVERIFY(late.value("ids").toArray().isEmpty());
+}
+
+void Integration::satTrackerMixedFeeds()
+{
+    QTemporaryDir cache;
+    QVERIFY(cache.isValid());
+    const auto recent = QDateTime::currentDateTimeUtc().addSecs(-60);
+    const auto older = recent.addSecs(-90 * 60);
+    constexpr int celestrakNewer = 100101;
+    constexpr int amsatNewer = 100102;
+    constexpr int amsatOnly = 100103;
+    constexpr int celestrakOnly = 100104;
+    constexpr int incomplete = 100105;
+    const auto celestrak = satTrackerCsvHeader + satTrackerCsvRecord(celestrakNewer, recent, satTrackerLeoOrbit)
+        + satTrackerCsvRecord(amsatNewer, older, satTrackerLeoOrbit)
+        + satTrackerCsvRecord(celestrakOnly, older, satTrackerLeoOrbit);
+    const QJsonArray amsat{satTrackerAmsatRecord(celestrakNewer, older),
+        satTrackerAmsatRecord(amsatNewer, recent), satTrackerAmsatRecord(amsatNewer, older),
+        satTrackerAmsatRecord(amsatOnly, recent), QJsonObject{{"NORAD_CAT_ID", incomplete}}};
+    QVERIFY(writeSatTrackerCache(cache, QStringLiteral("celestrak.csv"), celestrak));
+    QVERIFY(writeSatTrackerCache(cache, QStringLiteral("amsat.json"),
+                                 QJsonDocument(amsat).toJson(QJsonDocument::Compact)));
+
+    QUdpSocket client;
+    QVERIFY(bindLoopback(client));
+    SatTracker worker(client.localPort(), cache.path());
+    QVERIFY(worker.controlPort() > 0);
+
+    const auto receive = [&](const QString& type, int noradId = 0) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < 3000) {
+            if (!client.hasPendingDatagrams() && !client.waitForReadyRead(200)) {
+                continue;
+            }
+            const auto packet = client.receiveDatagram();
+            if (packet.senderAddress() != QHostAddress::LocalHost || packet.senderPort() != worker.controlPort()) {
+                continue;
+            }
+            const auto message = QJsonDocument::fromJson(packet.data()).object();
+            if (message.value("v").toInt() == 1 && message.value("type").toString() == type &&
+                (noradId == 0 || (message.value("id").toInt() == noradId && message.value("rangeKm").isDouble()))) {
+                return message;
+            }
+        }
+        return QJsonObject{};
+    };
+
+    const auto catalog = receive(QStringLiteral("catalog")).value("satellites").toArray();
+    const auto count = [&catalog](int noradId) {
+        return std::count_if(catalog.begin(), catalog.end(), [noradId](const QJsonValue& record) {
+            return record.toObject().value("id").toInt() == noradId;
+        });
+    };
+    QCOMPARE(count(celestrakNewer), 1);
+    QCOMPARE(count(amsatNewer), 1);
+    QCOMPARE(count(amsatOnly), 1);
+    QCOMPARE(count(celestrakOnly), 1);
+    QCOMPARE(count(incomplete), 0);
+
+    struct Selection {
+        int id;
+        QString source;
+        QDateTime epoch;
+    };
+    const Selection selections[] = {
+        {celestrakNewer, QStringLiteral("celestrak"), recent}, {amsatNewer, QStringLiteral("amsat"), recent},
+        {amsatOnly, QStringLiteral("amsat"), recent}, {celestrakOnly, QStringLiteral("celestrak"), older},
+    };
+    for (const auto& selection : selections) {
+        QVERIFY(sendSatTrackerStation(client, worker.controlPort(), selection.id));
+        const auto state = receive(QStringLiteral("state"), selection.id);
+        QVERIFY(!state.isEmpty());
+        QCOMPARE(state.value("source").toString(), selection.source);
+        QCOMPARE(QDateTime::fromString(state.value("epoch").toString(), Qt::ISODateWithMs), selection.epoch);
+        QCOMPARE(state.value("status").toString(), QStringLiteral("cached"));
+        QVERIFY(!state.value("refreshing").toBool());
+    }
+}
+
+void Integration::satTrackerAutomaticDownloads_data()
+{
+    QTest::addColumn<int>("celestrakAgeHours");
+    QTest::addColumn<int>("amsatAgeHours");
+    QTest::addColumn<QByteArray>("dueHost");
+    QTest::newRow("celestrak-due") << 7 << 23 << QByteArray("celestrak.org:443");
+    QTest::newRow("amsat-due") << 5 << 25 << QByteArray("newark192.amsat.org:443");
+}
+
+void Integration::satTrackerAutomaticDownloads()
+{
+    QFETCH(int, celestrakAgeHours);
+    QFETCH(int, amsatAgeHours);
+    QFETCH(QByteArray, dueHost);
+    QTemporaryDir cache;
+    QVERIFY(cache.isValid());
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto epoch = now.addDays(-2);
+    constexpr int satelliteId = 100001;
+    constexpr int hour = 3600;
+    QVERIFY(writeSatTrackerCache(cache, QStringLiteral("celestrak.csv"),
+        satTrackerCsvHeader + satTrackerCsvRecord(satelliteId, epoch, satTrackerLeoOrbit),
+        now.addSecs(-celestrakAgeHours * hour)));
+    QVERIFY(writeSatTrackerCache(cache, QStringLiteral("amsat.json"),
+        QJsonDocument(QJsonArray{satTrackerAmsatRecord(satelliteId, epoch)}).toJson(QJsonDocument::Compact),
+        now.addSecs(-amsatAgeHours * hour)));
+
+    QList<QByteArray> requests;
+    QTcpServer proxy;
+    QVERIFY(proxy.listen(QHostAddress::LocalHost));
+    connect(&proxy, &QTcpServer::newConnection, this, [&] {
+        while (auto* connection = proxy.nextPendingConnection()) {
+            const auto receiveConnect = [connection, &requests] {
+                if (!connection->canReadLine()) {
+                    return;
+                }
+                const auto request = connection->readLine().trimmed().split(' ');
+                if (request.value(0) == "CONNECT") {
+                    requests.push_back(request.value(1));
+                }
+                connection->write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                connection->disconnectFromHost();
+            };
+            connect(connection, &QTcpSocket::readyRead, connection, receiveConnect);
+            connect(connection, &QTcpSocket::disconnected, connection, &QObject::deleteLater);
+            receiveConnect();
+        }
+    });
+    QNetworkProxyFactory::setApplicationProxyFactory(new SatTrackerTestProxy(proxy.serverPort()));
+    const auto restoreProxy = qScopeGuard([&] {
+        QNetworkProxyFactory::setApplicationProxyFactory(new SatTrackerTestProxy(trackerProxy_.serverPort()));
+    });
+
+    QUdpSocket client;
+    QVERIFY(bindLoopback(client));
+    SatTracker worker(client.localPort(), cache.path());
+    QVERIFY(worker.controlPort() > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(requests.contains(dueHost), 5000);
+    QCOMPARE(requests, QList<QByteArray>{dueHost});
+
+    const bool dueCelesTrak = dueHost.startsWith("celestrak.org");
+    const auto celestrakAttempt = cache.filePath(QStringLiteral("celestrak-attempt"));
+    const auto amsatAttempt = cache.filePath(QStringLiteral("amsat-attempt"));
+    QCOMPARE(QFileInfo::exists(celestrakAttempt), dueCelesTrak);
+    QCOMPARE(QFileInfo::exists(amsatAttempt), !dueCelesTrak);
+}
 
 void Integration::aboutDialog()
 {
@@ -1206,7 +2379,9 @@ void Integration::ftWorkspace()
     selector->setCurrentIndex(selector->findData(QStringLiteral("rtty")));
     QTRY_VERIFY(!page->isVisible());
     QVERIFY(waterfallId->isEnabled() && waterfallId->isVisible());
-    QCOMPARE(waterfall->parentWidget()->parentWidget(), window.centralWidget());
+    auto* digital = window.findChild<QWidget*>(QStringLiteral("digitalModesPage"));
+    QVERIFY(digital);
+    QCOMPARE(waterfall->parentWidget()->parentWidget(), digital);
 }
 
 void Integration::ftTransmitWithoutArming()
@@ -1262,7 +2437,7 @@ void Integration::languageSelection()
         window.show();
         auto* menu = window.findChild<QMenu*>(QStringLiteral("languageMenu"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-        auto* pages = window.findChild<QStackedWidget*>();
+        auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
         auto* status = window.findChild<QLabel*>(QStringLiteral("radioStatus"));
         auto* setup = window.findChild<QAction*>(QStringLiteral("audioSetup"));
         auto* sstvSend = window.findChild<QPushButton*>(QStringLiteral("sendButton"));
@@ -1554,7 +2729,7 @@ void Integration::waterfallRanges()
     for (const bool restore : {false, true}) {
         MainWindow window;
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-        auto* workspace = window.findChild<QStackedWidget*>();
+        auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
         auto* modulation = window.findChild<QComboBox*>(QStringLiteral("kgstvModulation"));
         auto* low = window.findChild<QSlider*>(QStringLiteral("waterfallMinDb"));
         auto* high = window.findChild<QSlider*>(QStringLiteral("waterfallMaxDb"));
@@ -1684,7 +2859,7 @@ void Integration::receivedImages()
     MainWindow window;
     auto* action = window.findChild<QAction*>(QStringLiteral("openReceivedImages"));
     auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-    auto* pages = window.findChild<QStackedWidget*>();
+    auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
     QVERIFY(action && selector && pages);
     const QDir directory(QDir(dataPath).filePath(QStringLiteral("Empfangsbilder")));
     QDesktopServices::setUrlHandler(QStringLiteral("file"), this, "recordOpenedFolder");
@@ -1773,7 +2948,7 @@ void Integration::textOverlay()
         window.show();
         auto* action = window.findChild<QAction*>(QStringLiteral("editTextOverlay"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-        auto* workspace = window.findChild<QStackedWidget*>();
+        auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
         QVERIFY(action && selector && workspace);
         QCOMPARE(selector->currentData().toString(), QStringLiteral("rtty"));
         QVERIFY(!action->isEnabled());
@@ -1931,7 +3106,7 @@ void Integration::overlayPresets()
         MainWindow window;
         auto* action = window.findChild<QAction*>(QStringLiteral("editTextOverlay"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-        auto* workspace = window.findChild<QStackedWidget*>();
+        auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
         QVERIFY(action && selector && workspace);
         window.show();
         selector->setCurrentIndex(selector->findData(QStringLiteral("sstv")));
@@ -2008,7 +3183,7 @@ void Integration::overlayPresets()
         MainWindow window;
         auto* action = window.findChild<QAction*>(QStringLiteral("editTextOverlay"));
         auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-        auto* workspace = window.findChild<QStackedWidget*>();
+        auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
         QVERIFY(action && selector && workspace);
         window.show();
         selector->setCurrentIndex(selector->findData(QStringLiteral("kgstv")));
@@ -2369,7 +3544,7 @@ void Integration::liveWaterfallId()
     auto* waterfallId = window.findChild<QCheckBox*>(QStringLiteral("waterfallId"));
     auto* status = window.findChild<QLabel*>(QStringLiteral("radioStatus"));
     auto* selector = window.findChild<QComboBox*>(QStringLiteral("modulSelector"));
-    auto* workspace = window.findChild<QStackedWidget*>();
+    auto* workspace = window.findChild<QStackedWidget*>(QStringLiteral("modeWorkspace"));
     QVERIFY(sstvSend && kgstvSend && waterfallId && status && selector && workspace);
 
     const auto loadImage = [&] {

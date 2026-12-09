@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KMdigi VERSION 0.3.0 LANGUAGES CXX)
+project(KMdigi VERSION 0.4.0 LANGUAGES CXX)
 
 include(CTest)
 include(GNUInstallDirs)
@@ -40,6 +40,10 @@ foreach(language IN ITEMS de en)
 endforeach()
 configure_file(translations/kmdigi_translations.qrc.in kmdigi_translations.qrc @ONLY)
 qt_add_resources(translation_resources "${CMAKE_CURRENT_BINARY_DIR}/kmdigi_translations.qrc")
+qt_add_resources(sat_map_resources resources/sat_map.qrc)
+qt_add_resources(sat_filter_resources resources/sat_filter.qrc)
+
+add_subdirectory("../sattracker" "${CMAKE_CURRENT_BINARY_DIR}/sattracker")
 
 add_library(kmdigi_ui STATIC
     src/language.cpp ${translation_resources}
@@ -49,6 +53,8 @@ add_library(kmdigi_ui STATIC
     src/rtty.cpp src/rtty_interface.cpp src/sstv.cpp src/sstv_interface.cpp
     src/kgstv.cpp src/kgstv_interface.cpp src/hsmodem_interface.cpp src/hsmodem_jpeg.cpp
     src/waterfall_text.cpp src/waterfall_text_interface.cpp src/pskbake.cpp src/mmbake.cpp
+    src/sat_tracker_page.cpp src/sat_map_page.cpp ${sat_map_resources}
+    src/sat_filter_dialog.cpp src/satellite_filters.cpp ${sat_filter_resources}
 )
 target_compile_features(kmdigi_ui PUBLIC cxx_std_20)
 target_compile_definitions(kmdigi_ui PRIVATE
@@ -60,7 +66,7 @@ set(module_libraries KMaudio::KMaudio KMrtty::KMrtty KMsstv::KMsstv KMkgstv::KMk
     libft8::libft8)
 target_link_libraries(kmdigi_ui PUBLIC Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network ${module_libraries}
-    PRIVATE Qt${QT_VERSION_MAJOR}::Concurrent JPEG::JPEG)
+    PRIVATE Qt${QT_VERSION_MAJOR}::Concurrent JPEG::JPEG kmdigi_sat_tracker)
 
 add_executable(KMdigi WIN32 src/main.cpp)
 target_link_libraries(KMdigi PRIVATE kmdigi_ui)
@@ -83,7 +89,7 @@ endif()
 if(BUILD_TESTING)
     find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Test)
     add_executable(kmdigi-integration tests/integration.cpp)
-    target_link_libraries(kmdigi-integration PRIVATE kmdigi_ui Qt${QT_VERSION_MAJOR}::Test)
+    target_link_libraries(kmdigi-integration PRIVATE kmdigi_ui kmdigi_sat_tracker Qt${QT_VERSION_MAJOR}::Test)
     set_target_properties(kmdigi-integration PROPERTIES AUTOMOC ON)
     if(WIN32)
         add_dependencies(kmdigi-integration KMdigi)

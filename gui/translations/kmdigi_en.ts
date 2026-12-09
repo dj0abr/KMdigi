@@ -255,6 +255,18 @@
     <context>
         <name>kmdigi::MainWindow</name>
         <message>
+            <source>Digitale Betriebsarten</source>
+            <translation>Digital modes</translation>
+        </message>
+        <message>
+            <source>Sat-Tracker</source>
+            <translation>Satellite tracker</translation>
+        </message>
+        <message>
+            <source>Weltkarte</source>
+            <translation>World map</translation>
+        </message>
+        <message>
             <source>&amp;Audio</source>
             <translation>&amp;Audio</translation>
         </message>
@@ -345,6 +357,10 @@
         <message>
             <source>Audio-Einstellungen …</source>
             <translation>Audio Settings …</translation>
+        </message>
+        <message>
+            <source>Beobachterstandort …</source>
+            <translation>Observer Location …</translation>
         </message>
         <message>
             <source>FFT-Mittelung</source>
@@ -1175,6 +1191,362 @@ Tune the beacon center to the 1500 Hz marker.</translation>
         <message>
             <source>Nächster TX-Slot: %1 UTC</source>
             <translation>Next TX slot: %1 UTC</translation>
+        </message>
+    </context>
+    <context>
+        <name>kmdigi::SatTrackerPage</name>
+        <message>
+            <source>Abruf bei %1 fehlgeschlagen (HTTP %2)</source>
+            <translation>Could not download from %1 (HTTP %2)</translation>
+        </message>
+        <message>
+            <source>Abruf bei %1 fehlgeschlagen</source>
+            <translation>Could not download from %1</translation>
+        </message>
+        <message>
+            <source>Satellitenauswahl</source>
+            <translation>Satellite selection</translation>
+        </message>
+        <message>
+            <source>Auswahl</source>
+            <translation>Select</translation>
+        </message>
+        <message>
+            <source>Satellit</source>
+            <translation>Satellite</translation>
+        </message>
+        <message>
+            <source>Mindest-Elevation</source>
+            <translation>Minimum elevation</translation>
+        </message>
+        <message>
+            <source>Bahndaten werden aktualisiert …</source>
+            <translation>Refreshing orbital data …</translation>
+        </message>
+        <message>
+            <source>Beobachterstandort</source>
+            <translation>Observer location</translation>
+        </message>
+        <message>
+            <source>%1° Breite, %2° Länge, %3 m Höhe</source>
+            <translation>%1° latitude, %2° longitude, %3 m altitude</translation>
+        </message>
+        <message>
+            <source>Breite</source>
+            <translation>Latitude</translation>
+        </message>
+        <message>
+            <source>Länge</source>
+            <translation>Longitude</translation>
+        </message>
+        <message>
+            <source>Höhe</source>
+            <translation>Altitude</translation>
+        </message>
+        <message>
+            <source>Aktuelle Position</source>
+            <translation>Current position</translation>
+        </message>
+        <message>
+            <source>Azimut</source>
+            <translation>Azimuth</translation>
+        </message>
+        <message>
+            <source>Elevation</source>
+            <translation>Elevation</translation>
+        </message>
+        <message>
+            <source>Entfernung</source>
+            <translation>Slant range</translation>
+        </message>
+        <message>
+            <source>Radialgeschwindigkeit</source>
+            <translation>Range rate</translation>
+        </message>
+        <message>
+            <source>Positive Werte bedeuten, dass sich der Satellit entfernt.</source>
+            <translation>Positive values mean the satellite is moving away.</translation>
+        </message>
+        <message>
+            <source>Alter der Bahndaten</source>
+            <translation>Age of orbital data</translation>
+        </message>
+        <message>
+            <source>Berechnet (Ortszeit)</source>
+            <translation>Calculated (local time)</translation>
+        </message>
+        <message>
+            <source>Überflüge (Ortszeit)</source>
+            <translation>Passes (local time)</translation>
+        </message>
+        <message>
+            <source>Aktueller Überflug</source>
+            <translation>Current pass</translation>
+        </message>
+        <message>
+            <source>Nächster Überflug</source>
+            <translation>Next pass</translation>
+        </message>
+        <message>
+            <source>Transponder-Infos</source>
+            <translation>Transponder information</translation>
+        </message>
+        <message>
+            <source>Profil</source>
+            <translation>Profile</translation>
+        </message>
+        <message>
+            <source>Uplink</source>
+            <translation>Uplink</translation>
+        </message>
+        <message>
+            <source>Downlink</source>
+            <translation>Downlink</translation>
+        </message>
+        <message>
+            <source>Betriebsart</source>
+            <translation>Mode</translation>
+        </message>
+        <message>
+            <source>Keine Funkprofile für diesen Satelliten hinterlegt.</source>
+            <translation>No radio profiles are available for this satellite.</translation>
+        </message>
+        <message>
+            <source>Funkprofil</source>
+            <translation>Radio profile</translation>
+        </message>
+        <message>
+            <source>Aktiv laut Quelle</source>
+            <translation>Reported active</translation>
+        </message>
+        <message>
+            <source>Inaktiv laut Quelle</source>
+            <translation>Reported inactive</translation>
+        </message>
+        <message>
+            <source>Zeitweise aktiv laut Quelle</source>
+            <translation>Reported intermittent</translation>
+        </message>
+        <message>
+            <source>Wiedereingetreten</source>
+            <translation>Reentered</translation>
+        </message>
+        <message>
+            <source>Bake %1</source>
+            <translation>Beacon %1</translation>
+        </message>
+        <message>
+            <source>Invertierend</source>
+            <translation>Inverting</translation>
+        </message>
+        <message>
+            <source>Nicht invertierend</source>
+            <translation>Non-inverting</translation>
+        </message>
+        <message>
+            <source>Sat-Tracker konnte nicht gestartet werden.</source>
+            <translation>Could not start the satellite tracker.</translation>
+        </message>
+        <message>
+            <source>Verbindung zum Sat-Tracker fehlgeschlagen.</source>
+            <translation>Could not connect to the satellite tracker.</translation>
+        </message>
+        <message>
+            <source>Aktuelle Bahndaten</source>
+            <translation>Current orbital data</translation>
+        </message>
+        <message>
+            <source>Bahndaten aus dem Cache</source>
+            <translation>Cached orbital data</translation>
+        </message>
+        <message>
+            <source>Bahndaten konnten nicht geladen werden.</source>
+            <translation>Could not load orbital data.</translation>
+        </message>
+        <message>
+            <source>Keine verwendbaren Bahndaten für diesen Satelliten.</source>
+            <translation>No usable orbital data for this satellite.</translation>
+        </message>
+        <message>
+            <source>Bahnberechnung fehlgeschlagen.</source>
+            <translation>Could not calculate the orbit.</translation>
+        </message>
+        <message>
+            <source>Bahndaten werden geladen …</source>
+            <translation>Loading orbital data …</translation>
+        </message>
+        <message>
+            <source>Beginn %1
+Maximum %2 (%3°)
+Ende %4</source>
+            <translation>Start %1
+Peak %2 (%3°)
+End %4</translation>
+        </message>
+        <message>
+            <source>%1 d %2 h</source>
+            <translation>%1 d %2 h</translation>
+        </message>
+        <message>
+            <source>%1 h %2 min</source>
+            <translation>%1 h %2 min</translation>
+        </message>
+        <message>
+            <source>Durchgehend über der Mindest-Elevation</source>
+            <translation>Continuously above the minimum elevation</translation>
+        </message>
+        <message>
+            <source>Kein Überflug im Vorhersagezeitraum</source>
+            <translation>No pass in the prediction window</translation>
+        </message>
+    </context>
+    <context>
+        <name>kmdigi::SatMapPage</name>
+        <message>
+            <source>Weltkarte</source>
+            <translation>World map</translation>
+        </message>
+        <message>
+            <source>Vektorkarte</source>
+            <translation>Vector map</translation>
+        </message>
+        <message>
+            <source>Satellitenbild</source>
+            <translation>Satellite imagery</translation>
+        </message>
+        <message>
+            <source>Standort per Doppelklick setzen</source>
+            <translation>Double-click to set location</translation>
+        </message>
+        <message>
+            <source>Vergrößern</source>
+            <translation>Zoom in</translation>
+        </message>
+        <message>
+            <source>Verkleinern</source>
+            <translation>Zoom out</translation>
+        </message>
+        <message>
+            <source>Ansicht zurücksetzen</source>
+            <translation>Reset view</translation>
+        </message>
+        <message>
+            <source>Beobachter</source>
+            <translation>Observer</translation>
+        </message>
+        <message>
+            <source>Keine Bahndaten für die Karte</source>
+            <translation>No orbital data for the map</translation>
+        </message>
+    </context>
+    <context>
+        <name>kmdigi::SatFilterDialog</name>
+        <message>
+            <source>Satelliten filtern und auswählen</source>
+            <translation>Filter and select satellites</translation>
+        </message>
+        <message>
+            <source>Satellit suchen</source>
+            <translation>Find a satellite</translation>
+        </message>
+        <message>
+            <source>Name, Alias oder NORAD</source>
+            <translation>Name, alias or NORAD</translation>
+        </message>
+        <message>
+            <source>Funknutzung</source>
+            <translation>Radio use</translation>
+        </message>
+        <message>
+            <source>AFU-Funkbetrieb</source>
+            <translation>Two-way amateur radio</translation>
+        </message>
+        <message>
+            <source>Telemetrie oder Bake</source>
+            <translation>Telemetry or beacon</translation>
+        </message>
+        <message>
+            <source>Betriebsart</source>
+            <translation>Operating mode</translation>
+        </message>
+        <message>
+            <source>z. B. FM, SSB, APRS, AX.25</source>
+            <translation>e.g. FM, SSB, APRS, AX.25</translation>
+        </message>
+        <message>
+            <source>Downlink</source>
+            <translation>Downlink</translation>
+        </message>
+        <message>
+            <source>Uplink</source>
+            <translation>Uplink</translation>
+        </message>
+        <message>
+            <source>Bake / Telemetrie</source>
+            <translation>Beacon / telemetry</translation>
+        </message>
+        <message>
+            <source>Alle</source>
+            <translation>Any</translation>
+        </message>
+        <message>
+            <source>Filter zurücksetzen</source>
+            <translation>Reset filters</translation>
+        </message>
+        <message>
+            <source>AFU in der nächsten Stunde</source>
+            <translation>Amateur radio in the next hour</translation>
+        </message>
+        <message>
+            <source>Zeigt AFU-Satelliten, die am Beobachterstandort in der nächsten Stunde über 20° Elevation stehen.</source>
+            <translation>Shows amateur radio satellites above 20° elevation at the observer’s location at any time in the next hour.</translation>
+        </message>
+        <message>
+            <source>Überflüge werden berechnet …</source>
+            <translation>Calculating passes …</translation>
+        </message>
+        <message>
+            <source>Überflüge konnten nicht berechnet werden.</source>
+            <translation>Could not calculate passes.</translation>
+        </message>
+        <message>
+            <source>Keine AFU-Satelliten über 20° in der nächsten Stunde.</source>
+            <translation>No amateur radio satellites above 20° in the next hour.</translation>
+        </message>
+        <message>
+            <source>Satellitentreffer</source>
+            <translation>Matching satellites</translation>
+        </message>
+        <message>
+            <source>Name</source>
+            <translation>Name</translation>
+        </message>
+        <message>
+            <source>Aliasnamen</source>
+            <translation>Aliases</translation>
+        </message>
+        <message>
+            <source>NORAD</source>
+            <translation>NORAD</translation>
+        </message>
+        <message>
+            <source>Auswählen</source>
+            <translation>Choose</translation>
+        </message>
+        <message>
+            <source>Noch keine Satelliten verfügbar.</source>
+            <translation>No satellites available yet.</translation>
+        </message>
+        <message>
+            <source>Keine Satelliten passen zu diesen Filtern.</source>
+            <translation>No satellites match these filters.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n Treffer</source>
+            <translation>
+                <numerusform>%n match</numerusform>
+                <numerusform>%n matches</numerusform>
+            </translation>
         </message>
     </context>
 </TS>

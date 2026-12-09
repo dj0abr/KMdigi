@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/sattracker">
+        <file>world-map.json</file>
+        <file>earth-satellite.jpg</file>
+    </qresource>
+</RCC>

@@ -59,6 +59,14 @@ If KMdigi does not start, open a terminal in the same folder as the AppImage and
 
 To switch the interface to English, choose **Setup → Sprache → English**. Under **Setup → Audio Settings**, select your audio devices, usually USB audio devices. Then select an operating mode under **Module**. KMdigi remembers your choices.
 
+## Satellite tracker
+
+Enter your latitude, longitude and altitude under **Setup → Observer Location …**. The **Satellite tracker** uses the saved location. Select a satellite and the minimum elevation for pass predictions. The tracker shows azimuth, elevation, range, range rate, and the times of the current and next passes. It continues tracking when you switch tabs. Orbital data from CelesTrak and AMSAT is refreshed automatically. The tracker uses the most recent usable epoch for each satellite.
+
+Open **Select** to search by name, alias or NORAD number and narrow the results by radio use, mode and uplink, downlink or beacon band. The tracker shows the selected satellite in bold and uses it for the map. **Transponder information** below the passes lists the satellite's published frequencies and modes.
+
+The **World map** tab shows the current position, ground track and footprint of the selected satellite. Zoom in and double-click a point on the map to set the observer's latitude and longitude. The saved altitude stays the same.
+
 ## Hardware and audio connections
 
 ### Radio with USB audio (IC-9700 example)

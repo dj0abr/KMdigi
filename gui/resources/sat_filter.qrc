@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/sat_filter">
+    <file>satellites.json</file>
+    <file>radio-details.json</file>
+  </qresource>
+</RCC>

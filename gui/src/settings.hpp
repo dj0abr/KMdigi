@@ -14,6 +14,7 @@ namespace kmdigi::settings {
 inline const auto windowGeometry = QStringLiteral("windowGeometry");
 inline const auto mode = QStringLiteral("mode");
 inline const auto language = QStringLiteral("ui/language");
+inline const auto satMapLayer = QStringLiteral("satTracker/mapLayer");
 inline const auto legacyTxLevel = QStringLiteral("txLevel");
 inline const auto txLevel = QStringLiteral("txLevelRelative");
 inline const auto waterfallId = QStringLiteral("waterfallId");

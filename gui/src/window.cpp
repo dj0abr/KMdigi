@@ -1,6 +1,8 @@
 #include "window.hpp"
 #include "image_view.hpp"
 #include "language.hpp"
+#include "sat_map_page.hpp"
+#include "sat_tracker_page.hpp"
 #include "settings.hpp"
 
 #include <QAction>
@@ -28,6 +30,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTabWidget>
 #include <QTextBrowser>
 #include <QStyleFactory>
 #include <QUrl>
@@ -158,11 +161,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     radio_(new Radio),
     selector_(new QComboBox),
     waterfallId_(new QCheckBox), txControls_(new QWidget),
+    digitalPage_(new QWidget), digitalLayout_(new QVBoxLayout(digitalPage_)),
     workspace_(new QStackedWidget), waterfallPanel_(new QFrame),
     waterfall_(new Waterfall(settings_)), state_(new QLabel), audioFileState_(new QLabel),
     setup_(new AudioSetup(this))
 {
-    setWindowTitle(QStringLiteral("KMdigi"));
+    setWindowTitle(QStringLiteral("KMdigi - Satellite Tracking & Digital Modes"));
     setMinimumSize(710, 540);
     resize(930, 670);
     const auto geometry = settings_.value(settings::windowGeometry).toByteArray();
@@ -227,6 +231,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     auto* setupMenu = menuBar()->addMenu(QString{});
     setupAction_ = setupMenu->addAction(QString{});
     setupAction_->setObjectName(QStringLiteral("audioSetup"));
+    auto* observerSetupAction = setupMenu->addAction(QString{});
+    observerSetupAction->setObjectName(QStringLiteral("satObserverSetup"));
     averagingAction_ = setupMenu->addAction(QString{});
     averagingAction_->setObjectName(QStringLiteral("spectrumAveraging"));
     averagingAction_->setCheckable(true);
@@ -276,26 +282,37 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     aboutAction->setObjectName(QStringLiteral("aboutKMdigi"));
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAbout);
 
-    auto* central = new QWidget;
-    auto* layout = new QVBoxLayout(central);
+    digitalPage_->setObjectName(QStringLiteral("digitalModesPage"));
+    workspace_->setObjectName(QStringLiteral("modeWorkspace"));
+    auto* layout = digitalLayout_;
     layout->setContentsMargins(9, 9, 9, 5);
     layout->setSpacing(8);
     auto* controls = new QFrame;
     controls->setObjectName(QStringLiteral("panel"));
-    auto* controlsLayout = new QHBoxLayout(controls);
+    auto* controlsLayout = new QFormLayout(controls);
+    controlsLayout->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    controlsLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    controlsLayout->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    auto* moduleControls = new QWidget;
+    auto* moduleLayout = new QHBoxLayout(moduleControls);
+    moduleLayout->setContentsMargins(0, 0, 0, 0);
     auto* moduleLabel = new QLabel;
     moduleLabel->setBuddy(selector_);
-    controlsLayout->addWidget(moduleLabel);
+    moduleLayout->addWidget(moduleLabel);
     selector_->setObjectName(QStringLiteral("modulSelector"));
     selector_->setMinimumWidth(95);
-    controlsLayout->addWidget(selector_);
+    moduleLayout->addWidget(selector_);
     waterfallId_->setObjectName(QStringLiteral("waterfallId"));
     waterfallId_->setChecked(settings_.value(settings::waterfallId, false).toBool());
     connect(waterfallId_, &QCheckBox::toggled, this, [this](bool enabled) {
         settings_.setValue(settings::waterfallId, enabled);
     });
-    controlsLayout->addWidget(waterfallId_);
-    controlsLayout->addStretch();
+    moduleLayout->addWidget(waterfallId_);
+
+    auto* levelControls = new QWidget;
+    auto* levelLayout = new QHBoxLayout(levelControls);
+    levelLayout->setContentsMargins(0, 0, 0, 0);
+    levelLayout->addStretch();
 
     auto* level = new QSlider(Qt::Horizontal);
     level->setObjectName(QStringLiteral("txLevel"));
@@ -313,7 +330,26 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     txLayout->addWidget(levelLabel);
     txLayout->addWidget(level);
     txLayout->addWidget(levelValue);
-    controlsLayout->addWidget(txControls_);
+    levelLayout->addWidget(txControls_);
+
+    auto* rxControls = new QWidget;
+    auto* rxLayout = new QHBoxLayout(rxControls);
+    rxLayout->setContentsMargins(0, 0, 0, 0);
+    auto* rxLabel = new QLabel;
+    auto* rxLevel = new QSlider(Qt::Horizontal);
+    rxLevel->setObjectName(QStringLiteral("rxLevel"));
+    rxLevel->setRange(0, 100);
+    rxLevel->setMinimumWidth(75);
+    rxLevel->setMaximumWidth(105);
+    rxLevel->setEnabled(false);
+    rxLabel->setBuddy(rxLevel);
+    auto* rxValue = new QLabel(QStringLiteral("–"));
+    rxValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    rxLayout->addWidget(rxLabel);
+    rxLayout->addWidget(rxLevel);
+    rxLayout->addWidget(rxValue);
+    levelLayout->addWidget(rxControls);
+    controlsLayout->addRow(moduleControls, levelControls);
     layout->addWidget(controls);
 
     waterfallPanel_->setObjectName(QStringLiteral("panel"));
@@ -396,30 +432,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     layout->addWidget(workspace_, 1);
 
     layout->addWidget(waterfallPanel_);
-    setCentralWidget(central);
+    auto* tabs = new QTabWidget;
+    tabs->setObjectName(QStringLiteral("mainTabs"));
+    const int digitalTab = tabs->addTab(digitalPage_, QString());
+    auto* trackerPage = new SatTrackerPage(settings_);
+    const int trackerTab = tabs->addTab(trackerPage, QString());
+    auto* mapPage = new SatMapPage(settings_);
+    const int mapTab = tabs->addTab(mapPage, QString());
+    connect(trackerPage, &SatTrackerPage::mapChanged, mapPage, &SatMapPage::setSatellite);
+    connect(mapPage, &SatMapPage::observerLocationSelected, trackerPage, &SatTrackerPage::setObserverCoordinates);
+    connect(observerSetupAction, &QAction::triggered, trackerPage, &SatTrackerPage::editObserver);
+    trackerPage->publishMap();
+    setCentralWidget(tabs);
 
     state_->setObjectName(QStringLiteral("radioStatus"));
     statusBar()->addWidget(state_, 1);
     audioFileState_->setObjectName(QStringLiteral("audioFileState"));
     statusBar()->addPermanentWidget(audioFileState_);
-
-    auto* rxControls = new QWidget;
-    auto* rxLayout = new QHBoxLayout(rxControls);
-    rxLayout->setContentsMargins(0, 0, 6, 0);
-    auto* rxLabel = new QLabel;
-    auto* rxLevel = new QSlider(Qt::Horizontal);
-    rxLevel->setObjectName(QStringLiteral("rxLevel"));
-    rxLevel->setRange(0, 100);
-    rxLevel->setFixedWidth(105);
-    rxLevel->setEnabled(false);
-    rxLabel->setBuddy(rxLevel);
-    auto* rxValue = new QLabel(QStringLiteral("–"));
-    rxValue->setMinimumWidth(45);
-    rxValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    rxLayout->addWidget(rxLabel);
-    rxLayout->addWidget(rxLevel);
-    rxLayout->addWidget(rxValue);
-    statusBar()->addPermanentWidget(rxControls);
 
     connect(radio_, &Radio::captureChanged, this, [this, rxLevel, rxValue](const QString& capture) {
         activeCapture_ = capture;
@@ -517,9 +546,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
     });
 
     retranslateOnLanguageChange(this, [this, imageMenu, receivedImagesAction, audioMenu, setupMenu, languageMenu, helpMenu,
-                                       aboutAction, moduleLabel,
-                                       level, levelLabel, levelValue, rxLevel, rxLabel] {
+                                       aboutAction, observerSetupAction, moduleLabel, tabs, digitalTab, trackerTab, mapTab,
+                                       level, levelLabel, levelValue, rxLevel, rxLabel, rxValue] {
         setLocale(QLocale());
+        tabs->setTabText(digitalTab, tr("Digitale Betriebsarten"));
+        tabs->setTabText(trackerTab, tr("Sat-Tracker"));
+        tabs->setTabText(mapTab, tr("Weltkarte"));
         imageMenu->setTitle(tr("&Bild"));
         overlayAction_->setText(tr("&Textoverlay …"));
         receivedImagesAction->setText(tr("&Empfangsordner öffnen"));
@@ -533,6 +565,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         helpMenu->setTitle(tr("&Hilfe"));
         aboutAction->setText(tr("Über KMdigi …"));
         setupAction_->setText(tr("Audio-Einstellungen …"));
+        observerSetupAction->setText(tr("Beobachterstandort …"));
         averagingAction_->setText(tr("FFT-Mittelung"));
         languageMenu->setTitle(tr("&Sprache"));
         moduleLabel->setText(tr("&Modul"));
@@ -544,6 +577,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), language_(uiLangu
         rxLabel->setText(tr("R&X-Pegel"));
         rxLevel->setAccessibleName(tr("RX-Systempegel"));
         rxLevel->setToolTip(captureNote_());
+        rxValue->setMinimumWidth(rxValue->fontMetrics().horizontalAdvance(tr("%1 %").arg(rxLevel->maximum())));
         state_->setText(radioStatus_());
         const QSignalBlocker block(selector_);
         for (const auto& mode : modes()) {
@@ -599,15 +633,14 @@ void MainWindow::showMode(const QString& id, bool audioRunning, bool ready, bool
             sidePanel->setVisible(!kgstv || hsmodem);
         }
         workspace_->setMaximumHeight(mode->expandWaterfall ? page->sizeHint().height() : QWIDGETSIZE_MAX);
-        auto* layout = static_cast<QVBoxLayout*>(centralWidget()->layout());
         if (auto* host = page->waterfallHost()) {
             host->layout()->addWidget(waterfallPanel_);
-        } else if (waterfallPanel_->parentWidget() != centralWidget()) {
-            layout->addWidget(waterfallPanel_);
+        } else if (waterfallPanel_->parentWidget() != digitalPage_) {
+            digitalLayout_->addWidget(waterfallPanel_);
         }
-        layout->setStretchFactor(workspace_, mode->expandWaterfall ? 0 : 1);
+        digitalLayout_->setStretchFactor(workspace_, mode->expandWaterfall ? 0 : 1);
         if (!page->waterfallHost()) {
-            layout->setStretchFactor(waterfallPanel_, mode->expandWaterfall ? 1 : 0);
+            digitalLayout_->setStretchFactor(waterfallPanel_, mode->expandWaterfall ? 1 : 0);
         }
         if (auto* image = page->transmitImage()) {
             image->refreshOverlay();
@@ -677,6 +710,7 @@ void MainWindow::showAbout()
             "<p><b>%4</b><br>Kurt Moraw (DJ0ABR)</p>"
             "<h3>%5</h3><ul>"
             "<li>MIT – KG-STV, Liquid DSP</li>"
+            "<li>Apache-2.0 – libsgp4</li>"
             "<li>GPL-3.0-or-later – SSTV, Wasserfalltext, HS-Modem, MM-Bake</li>"
             "<li>GPL-3.0-only – PSK-Bake, libft8 / WSJT-X</li>"
             "<li>Unlicense / MIT No Attribution – miniaudio</li>"

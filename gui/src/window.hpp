@@ -13,6 +13,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QStackedWidget;
+class QVBoxLayout;
 
 namespace kmdigi {
 
@@ -55,6 +56,8 @@ private:
     QAction* stopRecordingAction_;
     QAction* replayAudioAction_;
     QAction* liveAudioAction_;
+    QWidget* digitalPage_;
+    QVBoxLayout* digitalLayout_;
     QStackedWidget* workspace_;
     QWidget* waterfallPanel_;
     Waterfall* waterfall_;

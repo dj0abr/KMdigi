@@ -4,7 +4,7 @@ KMdigi ist die gemeinsame Qt-Oberfläche für die Amateurfunkmodule KMrtty, KMss
 
 Unter **Setup → Sprache** lässt sich zwischen **Deutsch** und **English** wählen. Die Oberfläche wechselt sofort die Sprache. KMdigi speichert die Auswahl für weitere Starts.
 
-Der Regler **RX-Pegel** in der Statusleiste liest und ändert bei laufender Aufnahme den Systempegel des Aufnahmegeräts. Das wirkt auch auf andere Anwendungen, die dasselbe Aufnahmegerät verwenden. Unter Linux verwendet KMdigi dafür PulseAudio oder die PulseAudio-Schnittstelle von PipeWire, unter Windows den WASAPI-Systemmixer. Der Regler **Sendepegel** zeigt 0 bis 100 % des Wiedergabepegels der gewählten Betriebsart.
+Der Regler **RX-Pegel** steht im Tab **Digitale Betriebsarten** rechts neben dem **Sendepegel**. Er liest und ändert bei laufender Aufnahme den Systempegel des Aufnahmegeräts. Das wirkt auch auf andere Anwendungen, die dasselbe Aufnahmegerät verwenden. Unter Linux verwendet KMdigi dafür PulseAudio oder die PulseAudio-Schnittstelle von PipeWire, unter Windows den WASAPI-Systemmixer. Der Regler **Sendepegel** zeigt 0 bis 100 % des Wiedergabepegels der gewählten Betriebsart.
 Bei 100 % verwendet KMdigi 250 % für 8APSK und QPSK, 140 % für MSK und 4L-FSK
 sowie 55 % für RTTY und SSTV. Werte dazwischen skalieren den jeweiligen Pegel linear.
 Die Verstärkung erfolgt im Gleitkomma-Wiedergabestrom. Der Wasserfall zeigt das von libKMaudio berechnete Empfangsspektrum mit den Sollfrequenzen der Betriebsart. Nach einem Stoppsignal kann bereits gepuffertes Audio kurz nachlaufen. Beim RTTY-Sendestopp verwirft `libKMrtty` wartenden Text und Sendesymbole. Der Empfang läuft weiter.
@@ -49,6 +49,32 @@ Das Rufzeichen wird bei der Eingabe gespeichert. Ein leeres Feld löscht das ges
 
 Alle Einstellungen verwenden dieselbe Qt-`QSettings`-Ablage für `lwkit/KMdigi`. Die Schlüssel stehen in [`src/settings.hpp`](src/settings.hpp). Neue Einstellungen erhalten einen Schlüssel in der passenden Gruppe und einen Standardwert beim Laden. Moduloberflächen binden ihre Werte in `ModePage::bindSettings` an. Auswahllisten speichern mit `settings::bindChoice` den Wert des Eintrags aus `itemData()`.
 
+## Sat-Tracker
+
+Unter **Setup → Beobachterstandort …** gibst du die Koordinaten ein. KMdigi speichert Standort, Satellit und Mindestelevation in den Einstellungen. Für den angezeigten Beobachterstandort zeigt er die aktuelle Position relativ zur Station sowie Beginn, höchste Elevation und Ende der Überflüge an. Bei einem geostationären Satelliten oberhalb der Mindestelevation erscheint der Hinweis auf durchgehende Sichtbarkeit. Der Worker läuft ab Programmstart bis zum Schließen und berechnet die Position auch bei geöffnetem Digital-Tab.
+
+Der Tracker prüft beim Programmstart und während der Laufzeit automatisch, welche Bahndaten nachgeladen werden müssen. Er ruft den Amateurfunk-Datensatz von CelesTrak höchstens alle sechs Stunden ab und das tägliche AMSAT-Bulletin höchstens alle 24 Stunden. Für jede NORAD-ID verwendet er die gültigen Bahnelemente mit der jüngsten Epoche und zeigt ihre Quelle im Tab an. Die getrennten Caches liefern bei einem Abruffehler weiterhin die zuletzt verwendbaren Daten. [CelesTrak-GP-Daten](https://celestrak.org/NORAD/documentation/gp-data-formats.php) · [AMSAT-Bulletin](https://newark192.amsat.org/gpdata/current/)
+
+Der CMake-Build bindet `libsgp4` v3.0 statisch ein. Für den ersten Bau wird das gepinnte Quellarchiv benötigt. Für den Online-Abruf benötigt Qt zur Laufzeit ein funktionierendes TLS-Backend.
+
+### Filter für die Satellitenauswahl
+
+Unter **Auswahl** stehen die Suchfelder aus SatOrbit zur Verfügung. Name, Alias oder NORAD-Nummer, Funknutzung, Betriebsart sowie die Bänder für Downlink, Uplink und Bake oder Telemetrie lassen sich kombinieren. Sind beide Arten der Funknutzung gewählt, reicht eine davon aus. Betriebsart und Bänder müssen innerhalb desselben veröffentlichten Funkprofils zusammenpassen. Die Ergebnisliste enthält die Satelliten mit verfügbaren Bahndaten aus dem SatOrbit-Katalog. Bestätigte Wiedereintritte und Satelliten mit ausschließlich inaktiven Funkprofilen sind ausgeblendet.
+
+**AFU in der nächsten Stunde** zeigt Satelliten der Kategorie **AFU-Funkbetrieb**, die am Beobachterstandort in den nächsten 60 Minuten mindestens einmal über 20° Elevation liegen. Satelliten, die bereits über 20° stehen, erscheinen ebenfalls. Die Ansicht aktualisiert sich bei geöffnetem Dialog jede Minute. Ein weiterer Klick schaltet zurück zu den zuvor eingestellten Filtern.
+
+Unter den Überflügen zeigt **Transponder-Infos** die veröffentlichten Funkprofile des ausgewählten Satelliten mit Uplink, Downlink, Bakenfrequenz und Betriebsart. Angaben wie Modulation, CTCSS, Inversion und der veröffentlichte Status erscheinen, wenn sie im Katalog vorliegen.
+
+Die mitgelieferten Katalog- und Funkprofildaten stammen aus SatOrbit. Die JSON-Dateien enthalten die Verweise auf die Datenquellen. Dazu gehören die Amateurfunk-Satellitendatenbank von AMSAT, die Betreiberdaten und die unter CC BY-SA 4.0 veröffentlichten SatNOGS-Daten. [AMSAT](https://www.amsat.org/amateur-satellite-index/) · [SatNOGS DB](https://wiki.satnogs.org/DB) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+
+### Weltkarte
+
+Der Tab **Weltkarte** zeigt den im Sat-Tracker ausgewählten Satelliten und den eingestellten Beobachterstandort. KMdigi merkt sich die Auswahl zwischen **Vektorkarte** und **Satellitenbild** für den nächsten Start. Die Bodenspur umfasst je eine halbe Umlaufbahn vor und nach der aktuellen Position. Die zurückgelegte Strecke ist gestrichelt. Die Ausleuchtzone entspricht dem geometrischen Horizont bei 0° Elevation.
+
+Zoome bis auf die gewünschte Region hinein und doppelklicke auf einen Kartenpunkt, um ihn als Beobachterstandort zu speichern. KMdigi übernimmt Breiten- und Längengrad direkt für die Sat-Berechnung. Unter **Setup → Beobachterstandort …** kannst du weiterhin alle Koordinaten und die Höhe bearbeiten.
+
+Die Offline-Kartendaten stammen aus SatOrbit. Die Vektorkarte verwendet Natural Earth aus World Atlas 2.0.2. Das Satellitenbild zeigt das Blue-Marble-Komposit vom August 2004. Bildnachweis NASA Earth Observatory und Reto Stöckli (NASA Goddard Space Flight Center). [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) · [NASA Blue Marble](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/)
+
 ## UDP-Verbindungen
 
 KMdigi startet den Thread von libKMaudio mit `startUdpControl()`. Die GUI-Klasse `AudioInterface` sendet über `UdpRxTx` alle Geräteabfragen, Einstellungen und Steuerbefehle an `127.0.0.1:47126`. Der Audiothread verarbeitet die Befehle und sendet Soundkartenliste, Antworten, FFT und Status an `127.0.0.1:47127`. Das [Audio-UDP-Protokoll](../audio/README.md#steuerung-für-austauschbare-oberflächen) beschreibt den Start und alle Nachrichten für ein anderes GUI.
@@ -91,6 +117,10 @@ Auf Port 47136 empfängt KMdigi Text, Bulletin-Teile und I/Q-Punkte für
 die Konstellation. [MM-Bakenprotokoll](../mmbake/README.md#udp-protokoll)
 
 Die sendenden Module senden Start-, Ende- und Abbruchmarkierungen direkt aus demselben Socket wie ihr PCM an den Wiedergabeport von `libKMaudio`. Die Endemarkierung folgt auf die letzten PCM-Pakete. Eine beim Moduswechsel neu konfigurierte Sitzungsnummer ordnet die Markierungen dem aktiven Modem zu. Das Format steht in `common/include/lwkit/ModuleEvent.hpp`.
+
+Sat-Tracker und GUI binden je einen freien UDP-Port auf `127.0.0.1`. Die GUI sendet JSON-Datagramme mit `v: 1` und `type` `configure` oder `query`. Der Worker antwortet mit `catalog` und sendet regelmäßig `state` mit NORAD-ID, UTC-Zeit und Status. `source` bezeichnet den verwendeten Bahndatensatz und `feedErrors` meldet fehlgeschlagene Abrufe pro Quelle. Gültige Messwerte sind Azimut und Elevation in Grad, Entfernung in Kilometern und Radialgeschwindigkeit in Kilometern pro Sekunde. Eine positive Radialgeschwindigkeit bedeutet zunehmende Entfernung. `map` ergänzt für den ausgewählten Satelliten `latitude`, `longitude` und `altitudeKm`. Die Felder `past`, `future` und `footprint` enthalten Punktlisten in der Reihenfolge `[Breite, Länge]`. Damit die Ausleuchtzone an der Datumsgrenze zusammenhängend bleibt, kann ihre Länge über ±180° hinausgehen.
+
+Für die Stundenansicht sendet die GUI `type: "upcoming"` mit einer positiven Anfrage-ID in `request`, den zu prüfenden NORAD-Nummern in `ids` und den Standortdaten in `observer`. Der Worker antwortet mit `type: "upcoming"`, derselben Anfrage-ID und den passenden NORAD-Nummern in `ids`.
 
 ## Linux
 
