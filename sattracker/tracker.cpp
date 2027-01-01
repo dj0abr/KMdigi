@@ -1057,7 +1057,7 @@ private:
     std::array<Feed, 2> feeds_{{
         {"celestrak", "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=CSV",
          "celestrak.csv", "text/csv", 6 * 60 * minute, parseCelesTrak, true},
-        {"amsat", "https://newark192.amsat.org/gpdata/current/daily-bulletin.json",
+        {"amsat", "https://orbdata.amsat.org/gpdata/AMSAT-GeneralPerturbations.json",
          "amsat.json", "application/json", day, parseAmsat, false},
     }};
     qint64 nextCatalog_ = 0;

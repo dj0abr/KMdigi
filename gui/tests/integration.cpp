@@ -208,7 +208,7 @@ public:
     QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery& query) override
     {
         const auto isTrackerFeed = [](const QString& host) {
-            return host == QStringLiteral("celestrak.org") || host == QStringLiteral("newark192.amsat.org");
+            return host == QStringLiteral("celestrak.org") || host == QStringLiteral("orbdata.amsat.org");
         };
         if (isTrackerFeed(query.url().host()) || isTrackerFeed(query.peerHostName())) {
             return {QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), port_)};
@@ -2183,7 +2183,7 @@ void Integration::satTrackerAutomaticDownloads_data()
     QTest::addColumn<int>("amsatAgeHours");
     QTest::addColumn<QByteArray>("dueHost");
     QTest::newRow("celestrak-due") << 7 << 23 << QByteArray("celestrak.org:443");
-    QTest::newRow("amsat-due") << 5 << 25 << QByteArray("newark192.amsat.org:443");
+    QTest::newRow("amsat-due") << 5 << 25 << QByteArray("orbdata.amsat.org:443");
 }
 
 void Integration::satTrackerAutomaticDownloads()
